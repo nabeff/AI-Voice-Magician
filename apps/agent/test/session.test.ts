@@ -114,7 +114,7 @@ describe('TrickSession', () => {
   it('begin publishes the first spread and reports nothing yet', async () => {
     const text = await s.begin(SPOKEN);
     expect(stage.events[0]).toMatchObject({ type: 'spread', step: 1, kind: 'main' });
-    expect(facts(text)).toEqual({ status: 'spread_on_screen', spread: 1, spreadsLeftAfterThis: 6, recovering: false });
+    expect(facts(text)).toEqual({ status: 'cards_on_table', step: 1, looksLeft: 6, recovering: false, present: expect.any(String) });
     expect(reporter.events).toEqual([]);
   });
 
@@ -149,14 +149,14 @@ describe('TrickSession', () => {
 
   it('an answer meant for a spread that is no longer on screen is not recorded', async () => {
     await s.begin(SPOKEN);
-    expect(facts(await s.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'spread_on_screen', spread: 2 });
+    expect(facts(await s.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'cards_on_table', step: 2 });
     const published = stage.events.length;
     // The model answers spread 1 a second time: it is not counted for spread 2.
-    expect(facts(await s.recordAnswer(false, SPOKEN, 1))).toEqual({ status: 'answer_not_recorded', spreadOnScreen: 2 });
+    expect(facts(await s.recordAnswer(false, SPOKEN, 1))).toEqual({ status: 'answer_not_recorded', stepOnTable: 2 });
     await settle();
     expect(reporter.events.filter((e) => e.type === 'answer')).toHaveLength(1);
     expect(stage.events).toHaveLength(published);
-    expect(facts(await s.recordAnswer(false, SPOKEN, 2))).toMatchObject({ status: 'spread_on_screen', spread: 3 });
+    expect(facts(await s.recordAnswer(false, SPOKEN, 2))).toMatchObject({ status: 'cards_on_table', step: 3 });
   });
 
   it('repeatSpread republishes the same spread without moving the engine', async () => {
@@ -171,7 +171,7 @@ describe('TrickSession', () => {
   it('a reporter that rejects never breaks the show', async () => {
     const s2 = new TrickSession(meta, stage, { report: () => Promise.reject(new Error('down')) }, host, log);
     await s2.begin(SPOKEN);
-    expect(facts(await s2.recordAnswer(true, SPOKEN))).toMatchObject({ status: 'spread_on_screen', spread: 2 });
+    expect(facts(await s2.recordAnswer(true, SPOKEN))).toMatchObject({ status: 'cards_on_table', step: 2 });
     expect(logs.length).toBeGreaterThan(0);
   });
 
@@ -218,7 +218,7 @@ describe('TrickSession', () => {
 
   it('a stage that rejects is logged and the instruction text is still returned', async () => {
     const s2 = new TrickSession(meta, { publish: () => Promise.reject(new Error('down')) }, reporter, host, log);
-    expect(facts(await s2.begin(SPOKEN))).toMatchObject({ status: 'spread_on_screen', spread: 1 });
+    expect(facts(await s2.begin(SPOKEN))).toMatchObject({ status: 'cards_on_table', step: 1 });
     expect(logs).toHaveLength(1);
   });
 
@@ -256,7 +256,7 @@ describe('TrickSession', () => {
   it('begin while a show is running does not restart it', async () => {
     await s.begin(SPOKEN);
     const text = await s.begin(SPOKEN);
-    expect(facts(text)).toEqual({ status: 'already_running', spread: 1 });
+    expect(facts(text)).toEqual({ status: 'already_running', step: 1 });
     expect(stage.events).toHaveLength(1);
   });
 
@@ -266,7 +266,7 @@ describe('TrickSession', () => {
     expect(facts(text)).toEqual({ status: 'cards_inconsistent', freshAttemptOffered: true, showOver: false });
     expect(stage.events.at(-1)).toEqual({ type: 'fail' });
     expect(reporter.events.at(-1)).toEqual({ type: 'fail' });
-    expect(facts(await s.begin(SPOKEN))).toMatchObject({ status: 'spread_on_screen', spread: 1 });
+    expect(facts(await s.begin(SPOKEN))).toMatchObject({ status: 'cards_on_table', step: 1 });
     const card = cardCode(DECK[20]!);
     const reveal = await playHonest(s, stage, card);
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
@@ -423,7 +423,7 @@ describe('TrickSession', () => {
     expect(stage.events.at(-1)).toEqual({ type: 'fail' });
     await settle();
     expect(host.left).toEqual([]);
-    expect(facts(await s.begin(SPOKEN))).toMatchObject({ status: 'spread_on_screen', spread: 1 });
+    expect(facts(await s.begin(SPOKEN))).toMatchObject({ status: 'cards_on_table', step: 1 });
     const card = cardCode(DECK[30]!);
     expect(facts(await playHonest(s, stage, card))).toEqual({ status: 'reveal', card: cardName(DECK[30]!) });
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
@@ -479,6 +479,8 @@ describe('TrickSession', () => {
     /** True for a status word or a card name: data, never a line the model could read out. */
     const isFact = (value: unknown): boolean =>
       typeof value !== 'string' || /^[a-z_]+$/.test(value) || NAMES.has(value);
+    /** Fresh lines to riff on, kept apart from the facts. */
+    const IDEAS = new Set(['react', 'present', 'visitorSaid']);
 
     it('every tool result is plain facts, never a ready to read sentence', async () => {
       const results: string[] = [];
@@ -507,7 +509,9 @@ describe('TrickSession', () => {
       for (const text of results) {
         const parsed = JSON.parse(text) as Record<string, unknown>;
         expect(typeof parsed.status).toBe('string');
-        for (const value of Object.values(parsed)) expect(isFact(value), `${text} reads like a line`).toBe(true);
+        for (const [key, value] of Object.entries(parsed)) {
+          if (!IDEAS.has(key)) expect(isFact(value), `${text} reads like a line`).toBe(true);
+        }
         expect(text).not.toMatch(/\b(Ask|Say|Thank|Reveal|Bow|Take|Carry)\b/);
       }
     });
@@ -516,12 +520,12 @@ describe('TrickSession', () => {
       await s.begin(SPOKEN);
       const seen: unknown[] = [];
       for (let i = 0; i < 6; i++) seen.push(facts(await s.recordAnswer(true, SPOKEN)));
-      expect(seen.at(-1)).toEqual({ status: 'spread_on_screen', spread: 7, spreadsLeftAfterThis: 0, recovering: false });
+      expect(seen.at(-1)).toMatchObject({ status: 'cards_on_table', step: 7, looksLeft: 0, recovering: false, heard: 'yes' });
       // Yes to all seven spreads breaks the parity, so recovery spreads follow.
-      expect(facts(await s.recordAnswer(true, SPOKEN))).toEqual({
-        status: 'spread_on_screen',
-        spread: 8,
-        spreadsLeftAfterThis: 3,
+      expect(facts(await s.recordAnswer(true, SPOKEN))).toMatchObject({
+        status: 'cards_on_table',
+        step: 8,
+        looksLeft: 3,
         recovering: true,
       });
     });
@@ -529,9 +533,9 @@ describe('TrickSession', () => {
     it('repeating the spread says the same spread is up again', async () => {
       await s.begin(SPOKEN);
       expect(facts(await s.repeatSpread())).toEqual({
-        status: 'spread_on_screen',
-        spread: 1,
-        spreadsLeftAfterThis: 6,
+        status: 'cards_on_table',
+        step: 1,
+        looksLeft: 6,
         recovering: false,
         repeated: true,
       });
@@ -624,10 +628,10 @@ describe('answers come from what the visitor said', () => {
   it('records a clear yes or no the visitor said about the cards on the table', async () => {
     words.started();
     words.said('Yes.');
-    expect(facts(await heard.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'spread_on_screen', spread: 2 });
+    expect(facts(await heard.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'cards_on_table', step: 2 });
     words.started();
     words.said('Nope.');
-    expect(facts(await heard.recordAnswer(false, SPOKEN, 2))).toMatchObject({ status: 'spread_on_screen', spread: 3 });
+    expect(facts(await heard.recordAnswer(false, SPOKEN, 2))).toMatchObject({ status: 'cards_on_table', step: 3 });
   });
 
   it.each(['好', 'Ja saicīt.', 'jas.', 'Não.', 'Chak', 'I am from Spain.'])('records nothing on %j', async (text) => {
@@ -636,7 +640,7 @@ describe('answers come from what the visitor said', () => {
     expect(facts(await heard.recordAnswer(false, SPOKEN, 1))).toEqual({
       status: 'answer_not_recorded',
       reason: 'no_clear_yes_or_no',
-      spreadOnScreen: 1,
+      stepOnTable: 1,
       visitorSaid: text,
     });
     expect(reporter.events.filter((e) => e.type === 'answer')).toEqual([]);
@@ -659,7 +663,7 @@ describe('answers come from what the visitor said', () => {
     expect(facts(await heard.recordAnswer(true, SPOKEN, 2))).toEqual({
       status: 'answer_not_recorded',
       reason: 'no_clear_yes_or_no',
-      spreadOnScreen: 2,
+      stepOnTable: 2,
     });
   });
 
@@ -668,7 +672,7 @@ describe('answers come from what the visitor said', () => {
     const result = heard.recordAnswer(true, SPOKEN, 1);
     await vi.advanceTimersByTimeAsync(181);
     words.said('Yes?');
-    expect(facts(await result)).toMatchObject({ status: 'spread_on_screen', spread: 2 });
+    expect(facts(await result)).toMatchObject({ status: 'cards_on_table', step: 2 });
   });
 
   it('judges a garbled answer by the latest words, even after an earlier clear one', async () => {
@@ -677,6 +681,37 @@ describe('answers come from what the visitor said', () => {
     words.started();
     words.said('Ja saicīt.');
     expect(facts(await heard.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'answer_not_recorded' });
+  });
+});
+
+describe('fresh lines to riff on', () => {
+  it('reacts to every answer and presents every new lot of cards, never the same line twice in a row', async () => {
+    const results = [facts(await s.begin(SPOKEN)) as Record<string, string>];
+    for (let i = 0; i < 6; i++) results.push(facts(await s.recordAnswer(i % 2 === 0, SPOKEN)) as Record<string, string>);
+    expect(results[0]?.react).toBeUndefined();
+    for (let i = 1; i < results.length; i++) {
+      const [before, now] = [results[i - 1], results[i]];
+      expect(now?.heard).toBe((i - 1) % 2 === 0 ? 'yes' : 'no');
+      expect(now?.react).toBeTruthy();
+      expect(now?.present).not.toBe(before?.present);
+      if (i > 1) expect(now?.react).not.toBe(before?.react);
+    }
+    const presents = results.map((r) => r.present);
+    expect(new Set(presents).size).toBe(presents.length);
+  });
+
+  it('the same answer over and over still gets a new reaction every time', async () => {
+    await s.begin(SPOKEN);
+    const reacts: string[] = [];
+    for (let i = 0; i < 6; i++) reacts.push((facts(await s.recordAnswer(true, SPOKEN)) as Record<string, string>).react ?? '');
+    expect(new Set(reacts).size).toBe(reacts.length);
+  });
+
+  it('a repeat of the same cards carries no new lines', async () => {
+    await s.begin(SPOKEN);
+    const repeat = facts(await s.repeatSpread()) as Record<string, unknown>;
+    expect(repeat.react).toBeUndefined();
+    expect(repeat.present).toBeUndefined();
   });
 });
 

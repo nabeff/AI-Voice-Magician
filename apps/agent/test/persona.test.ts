@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GREETING, OPENING, PERSONA } from '../src/persona';
+import { AUDIO_TAGS, GREETING, OPENING, PERSONA, buildPersona } from '../src/persona';
 
 const REQUIRED = [
   'Hello, visitor or stranger. Since you ran this, you are probably wondering what this is about.',
@@ -32,7 +32,7 @@ describe('PERSONA', () => {
 
   it('explains every status a tool can return', () => {
     for (const status of [
-      'spread_on_screen',
+      'cards_on_table',
       'reveal',
       'cards_inconsistent',
       'wrong_card',
@@ -54,16 +54,49 @@ describe('PERSONA', () => {
     expect(PERSONA).toContain('ask it in fresh words every time');
   });
 
-  it('records only what the visitor clearly said about the spread on screen', () => {
+  it('records only what the visitor clearly said about the cards on the table', () => {
     expect(PERSONA).toContain('Record only what the visitor said.');
     expect(PERSONA).toContain('Never infer an answer');
-    expect(PERSONA).toContain('pass the number of the spread on screen');
+    expect(PERSONA).toContain('pass the step from the last tool result');
   });
 
-  it('plays an upbeat, delighted showman, with exclamations and laughter in the words', () => {
-    expect(PERSONA).toContain('Optimistic, warm and delighted');
-    expect(PERSONA).toContain('Exclamations are welcome');
+  it('plays an upbeat, delighted showman, with laughter in the words', () => {
+    expect(PERSONA).toContain('Optimistic, delighted, always on the edge of a laugh.');
     expect(PERSONA).toContain('"Ha!"');
+  });
+
+  it('is a showman who owns the stage, with the visitor as his volunteer', () => {
+    expect(PERSONA).toContain('This is your show. You own it.');
+    expect(PERSONA).toContain('playfully your "victim"');
+    expect(PERSONA).toContain('One or two short sentences per turn, never more.');
+  });
+
+  it('never agrees with what it did not understand, and steers back to the show', () => {
+    expect(PERSONA).toContain('never agree, never say "nice" or "great", never pretend you understood');
+    expect(PERSONA).toContain('Ha, I have no idea what that was. Focus! Your card. Is it here?');
+  });
+
+  it('never names the mechanics of the trick out loud', () => {
+    expect(PERSONA).toContain('Never say the words "set", "spread", "group", "pile", "bit", "parity" or "step"');
+  });
+
+  it('reacts with the fresh lines the tools carry', () => {
+    expect(PERSONA).toContain('react is a reaction to the answer just recorded, present is a way to show the new cards');
+  });
+
+  it('opens with a short theatrical welcome before the ask', () => {
+    expect(OPENING).toContain('I am the Magician');
+    expect(OPENING).toContain('With nothing but your yes and your no, I am going to read your mind.');
+    expect(OPENING).toMatch(/think of a card/i);
+    expect(OPENING).not.toMatch(/\b(set|spread|group|pile|parity)\b/i);
+  });
+
+  it('uses audio tags only when the voice can perform them', () => {
+    expect(PERSONA).toContain('Never write stage directions, sound effects or anything in brackets.');
+    for (const tag of AUDIO_TAGS) expect(PERSONA).not.toContain(tag);
+    const tagged = buildPersona({ audioTags: true });
+    for (const tag of AUDIO_TAGS) expect(tagged).toContain(tag);
+    expect(tagged).not.toMatch(/[\u2014\u2013]/);
   });
 
   it('names every tool the magician can call', () => {

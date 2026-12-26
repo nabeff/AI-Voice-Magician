@@ -91,37 +91,38 @@ async function visitorMicReady(room: Room, visitor: RemoteParticipant, ms: numbe
   if (onTrack) room.off(RoomEvent.TrackSubscribed, onTrack);
 }
 
-/** The magician's tools. `heard` logs every answer the model records, with its spread and value. */
+/** The magician's tools. `heard` logs every answer the model records, with its step and value. */
 function magicianTools(trick: TrickSession, heard: (fields: object, msg: string) => void) {
   return [
     llm.tool({
       name: 'begin_trick',
       description:
-        'Start the trick and put the first spread of cards on screen. Call it once the visitor has a secret card in mind, ' +
+        'Start the trick and put the first cards on the table. Call it once the visitor has a secret card in mind, ' +
         'and again only if a tool offered a fresh attempt and the visitor accepted it.',
       execute: async (_, { ctx }) => trick.begin(replyPlayed(ctx.speechHandle)),
     }),
     llm.tool({
       name: 'record_answer',
       description:
-        'Record what the visitor said about the cards on screen right now. Call it only after the visitor, in their own ' +
+        'Record what the visitor said about the cards on the table right now. Call it only after the visitor, in their own ' +
         'words, clearly said yes or no to whether their card is among these cards. Never call it on your own words, on a ' +
-        'guess, on silence, on an earlier answer or on anything unclear: ask again instead. Once per spread. The answer is ' +
-        'checked against the visitor\'s own latest words, and is not recorded unless they hold a clear yes or no.',
+        'guess, on silence, on an earlier answer, on words in another language or on anything unclear: ask again instead. ' +
+        'Once for each lot of cards. The answer is checked against the visitor\'s own latest words, and is not recorded ' +
+        'unless they hold a clear yes or no.',
       parameters: z.object({
-        spread: z.number().int().positive().describe('the number of the spread on screen that the visitor answered about'),
-        inSpread: z.boolean().describe('true if the visitor said yes, their card is on screen; false if they said no'),
+        step: z.number().int().positive().describe('the step number of the cards on the table, from the last tool result'),
+        inSpread: z.boolean().describe('true if the visitor said yes, their card is among these cards; false if they said no'),
       }),
-      execute: async ({ spread, inSpread }, { ctx }) => {
-        const result = await trick.recordAnswer(inSpread, replyPlayed(ctx.speechHandle), spread);
-        heard({ spread, inSpread, result }, `record_answer spread ${spread} ${inSpread ? 'yes' : 'no'}`);
+      execute: async ({ step, inSpread }, { ctx }) => {
+        const result = await trick.recordAnswer(inSpread, replyPlayed(ctx.speechHandle), step);
+        heard({ step, inSpread, result }, `record_answer step ${step} ${inSpread ? 'yes' : 'no'}`);
         return result;
       },
     }),
     llm.tool({
       name: 'repeat_spread',
       description:
-        'Show the current spread again. Call it when the visitor asks to see the cards again or did not catch the question.',
+        'Put the same cards on the table again. Call it when the visitor asks to see the cards again or did not catch the question.',
       execute: async () => trick.repeatSpread(),
     }),
     llm.tool({

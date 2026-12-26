@@ -14,6 +14,7 @@ import {
 import { MAX_SHOW_MS, SILENCE_AFTER_ASKING_MS, SILENCE_MS, SPEECH_MAX_MS, TRANSCRIPT_WAIT_MS } from './limits.js';
 import { withTimeout } from './timeout.js';
 import type { VisitorWords } from './visitor-words.js';
+import { Patter } from './patter.js';
 
 export interface StagePort {
   publish(event: StageEvent): Promise<void>;
@@ -41,21 +42,27 @@ type Reply = Promise<void>;
  */
 const fact = (facts: { status: string } & Record<string, string | number | boolean>): string => JSON.stringify(facts);
 
+/** Fresh lines a result may carry for the model to riff on: an idea, never a line it must read. */
+type Suggestions = { react?: string; present?: string; heard?: 'yes' | 'no' };
+
 const OVER = fact({ status: 'show_over' });
 const NOT_BEGUN = fact({ status: 'not_begun' });
 const NOT_REVEALED = fact({ status: 'no_reveal_yet' });
 const CONFIRMED_ALREADY = fact({ status: 'already_confirmed' });
 
-/** The spread now on screen: which one, how many follow it, and whether the cards are being double checked. */
-function spreadFacts(spread: Spread, repeated = false): string {
+/**
+ * The cards now on the table: which look this is, how many follow it, and whether the cards
+ * are being double checked. The words avoid the trick's own terms, so the model never echoes them.
+ */
+function tableFacts(spread: Spread, more: Suggestions & { repeated?: boolean } = {}): string {
   const recovering = spread.kind === 'locate' || spread.kind === 'check';
   const last = recovering ? ALL_SPREADS : MAIN_SPREADS;
   return fact({
-    status: 'spread_on_screen',
-    spread: spread.step,
-    spreadsLeftAfterThis: last - spread.step,
+    status: 'cards_on_table',
+    step: spread.step,
+    looksLeft: last - spread.step,
     recovering,
-    ...(repeated ? { repeated: true } : {}),
+    ...more,
   });
 }
 
@@ -80,6 +87,7 @@ export class TrickSession {
   private reports: Promise<void> = Promise.resolve();
   private showTimer: ReturnType<typeof setTimeout> | undefined;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly patter: Patter;
 
   constructor(
     private readonly meta: DispatchMetadata,
@@ -89,7 +97,9 @@ export class TrickSession {
     private readonly log: (msg: string, err?: unknown) => void,
     /** What the visitor said, as transcribed. When given, an answer must match the visitor's own words. */
     private readonly words?: VisitorWords,
-  ) {}
+  ) {
+    this.patter = new Patter(meta.seed);
+  }
 
   /* The clock */
 
@@ -137,7 +147,7 @@ export class TrickSession {
 
   private async doBegin(reply: Reply): Promise<string> {
     if (this.ending) return OVER;
-    if (this.state?.status === 'asking') return fact({ status: 'already_running', spread: currentSpread(this.state).step });
+    if (this.state?.status === 'asking') return fact({ status: 'already_running', step: currentSpread(this.state).step });
     // One fresh attempt is allowed, and only after the first one failed.
     if (this.attempt >= 2 || (this.attempt === 1 && !this.failed)) return OVER;
     this.attempt += 1;
@@ -164,7 +174,7 @@ export class TrickSession {
     if (this.state?.status !== 'asking') return this.state ? OVER : NOT_BEGUN;
     const spread = currentSpread(this.state);
     if (about !== undefined && about !== spread.step) {
-      return fact({ status: 'answer_not_recorded', spreadOnScreen: spread.step });
+      return fact({ status: 'answer_not_recorded', stepOnTable: spread.step });
     }
     if (this.words) {
       // Only the visitor's own latest words count, and they must hold a clear English yes or no.
@@ -174,7 +184,7 @@ export class TrickSession {
         return fact({
           status: 'answer_not_recorded',
           reason: heard.answer === null ? 'no_clear_yes_or_no' : 'not_what_they_said',
-          spreadOnScreen: spread.step,
+          stepOnTable: spread.step,
           ...(heard.text === undefined ? {} : { visitorSaid: heard.text.slice(0, 80) }),
         });
       }
@@ -185,7 +195,7 @@ export class TrickSession {
     // It changes nothing on the table, so it never counts as a table change.
     await this.sendStage({ type: 'heard', step: spread.step, inSpread });
     this.report({ type: 'answer', step: spread.step, kind: spread.kind, inSpread });
-    return this.handle(result.next, reply);
+    return this.handle(result.next, reply, inSpread);
   }
 
   /** Shows the same spread again. Nothing waits on the reply: no card flips and nobody leaves. */
@@ -199,7 +209,7 @@ export class TrickSession {
     const spread = currentSpread(this.state);
     const { step, kind, cards } = spread;
     await this.publish({ type: 'spread', step, kind, cards: cards.map(cardCode) });
-    return spreadFacts(spread, true);
+    return tableFacts(spread, { repeated: true });
   }
 
   confirmReveal(correct: boolean, reply: Reply): Promise<string> {
@@ -301,12 +311,15 @@ export class TrickSession {
     return result;
   }
 
-  private async handle(next: Next, reply: Reply): Promise<string> {
+  /** `answered` is the answer that led here, if one did: the result then carries a reaction to it. */
+  private async handle(next: Next, reply: Reply, answered?: boolean): Promise<string> {
     if (next.type === 'spread') {
       const { step, kind, cards } = next.spread;
       this.words?.newCards();
       await this.publish({ type: 'spread', step, kind, cards: cards.map(cardCode) });
-      return spreadFacts(next.spread);
+      const reaction: Suggestions =
+        answered === undefined ? {} : { heard: answered ? 'yes' : 'no', react: this.patter.next(answered ? 'yes' : 'no') };
+      return tableFacts(next.spread, { ...reaction, present: this.patter.next('present') });
     }
     if (next.type === 'reveal') {
       this.revealed = true;
