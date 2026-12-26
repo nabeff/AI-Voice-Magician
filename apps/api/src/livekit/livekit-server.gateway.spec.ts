@@ -18,7 +18,7 @@ describe('LiveKitServerGateway', () => {
     vi.restoreAllMocks();
   });
 
-  it('mints a token that joins only the given room', async () => {
+  it('mints a token that joins only the given room and cannot send data', async () => {
     const gateway = new LiveKitServerGateway(config);
     const claims = decode(await gateway.createToken('show-abc', 'visitor-abc'));
     expect(claims.sub).toBe('visitor-abc');
@@ -27,8 +27,13 @@ describe('LiveKitServerGateway', () => {
       room: 'show-abc',
       canPublish: true,
       canSubscribe: true,
-      canPublishData: true,
+      canPublishData: false,
     });
+  });
+
+  it('mints a token that expires after 10 minutes', async () => {
+    const claims = decode(await new LiveKitServerGateway(config).createToken('show-abc', 'visitor-abc'));
+    expect(Number(claims.exp) - Number(claims.nbf)).toBe(600);
   });
 
   it('dispatches the magician with the metadata as JSON', async () => {

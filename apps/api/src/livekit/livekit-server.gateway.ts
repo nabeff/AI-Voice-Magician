@@ -6,6 +6,9 @@ import { LiveKitGateway } from './livekit.gateway.js';
 
 const REQUIRED = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'] as const;
 
+/** How long a visitor token can be used to join. */
+const TOKEN_TTL = '10m';
+
 interface LiveKitSettings {
   url: string;
   apiKey: string;
@@ -30,13 +33,14 @@ export class LiveKitServerGateway extends LiveKitGateway {
 
   async createToken(roomName: string, identity: string): Promise<string> {
     const { apiKey, apiSecret } = this.settings();
-    const token = new AccessToken(apiKey, apiSecret, { identity });
+    // Long enough to join, short enough to be worthless once the show is over. The visitor only sends audio.
+    const token = new AccessToken(apiKey, apiSecret, { identity, ttl: TOKEN_TTL });
     token.addGrant({
       roomJoin: true,
       room: roomName,
       canPublish: true,
       canSubscribe: true,
-      canPublishData: true,
+      canPublishData: false,
     });
     return token.toJwt();
   }
