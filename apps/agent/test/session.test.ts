@@ -138,6 +138,47 @@ describe('TrickSession', () => {
     expect(logs.length).toBeGreaterThan(0);
   });
 
+  it('a report that never answers holds back no tool: the magician speaks right away', async () => {
+    const hung = { events: [] as AgentEvent[], report(e: AgentEvent) { this.events.push(e); return new Promise<void>(() => {}); } };
+    const s2 = new TrickSession(meta, stage, hung, host, log);
+    const done = (p: Promise<string>) => Promise.race([p.then(() => true), settle().then(() => false)]);
+    expect(await done(s2.begin(SPOKEN))).toBe(true);
+    expect(await done(s2.recordAnswer(true, SPOKEN))).toBe(true);
+    expect(await done(s2.recordAnswer(false, SPOKEN))).toBe(true);
+    expect(await done(s2.stop(SPOKEN))).toBe(true);
+    // Reports still go out one at a time, in order: the second waits for the first.
+    expect(hung.events).toEqual([{ type: 'answer', step: 1, kind: 'main', inSpread: true }]);
+  });
+
+  it('reports still reach the api in call order when each one is slow', async () => {
+    const slow = { events: [] as AgentEvent[], async report(e: AgentEvent) { await new Promise((r) => setTimeout(r, 1000)); this.events.push(e); } };
+    const s2 = new TrickSession(meta, stage, slow, host, log);
+    await s2.begin(SPOKEN);
+    await s2.recordAnswer(true, SPOKEN);
+    await s2.recordAnswer(false, SPOKEN);
+    const stopped = s2.stop(SPOKEN);
+    await settle();
+    await expect(Promise.race([stopped.then(() => 'returned'), settle().then(() => 'waiting')])).resolves.toBe('returned');
+    expect(slow.events).toEqual([]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(slow.events.map((e) => e.type)).toEqual(['answer', 'answer', 'abandon']);
+  });
+
+  it('abandon resolves only once the abandon report has gone out, so shutdown can wait for it', async () => {
+    const slow = { events: [] as AgentEvent[], async report(e: AgentEvent) { await new Promise((r) => setTimeout(r, 1000)); this.events.push(e); } };
+    const s2 = new TrickSession(meta, stage, slow, host, log);
+    await s2.begin(SPOKEN);
+    let abandoned = false;
+    void s2.abandon().then(() => {
+      abandoned = true;
+    });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(abandoned).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(abandoned).toBe(true);
+    expect(slow.events).toEqual([{ type: 'abandon' }]);
+  });
+
   it('a stage that rejects is logged and the instruction text is still returned', async () => {
     const s2 = new TrickSession(meta, { publish: () => Promise.reject(new Error('down')) }, reporter, host, log);
     await expect(s2.begin(SPOKEN)).resolves.toContain('Spread 1');

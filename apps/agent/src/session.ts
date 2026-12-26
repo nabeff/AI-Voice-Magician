@@ -52,6 +52,7 @@ export class TrickSession {
   private stageChanges = 0;
   private ending = false;
   private queue: Promise<unknown> = Promise.resolve();
+  private reports: Promise<void> = Promise.resolve();
   private showTimer: ReturnType<typeof setTimeout> | undefined;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -132,7 +133,7 @@ export class TrickSession {
     const spread = currentSpread(this.state);
     const result = answer(this.state, inSpread);
     this.state = result.state;
-    await this.send({ type: 'answer', step: spread.step, kind: spread.kind, inSpread });
+    this.report({ type: 'answer', step: spread.step, kind: spread.kind, inSpread });
     return this.handle(result.next, reply);
   }
 
@@ -154,7 +155,7 @@ export class TrickSession {
     if (!this.revealed) return this.ending ? OVER : NOT_REVEALED;
     if (this.confirmed) return 'The reveal was already confirmed.';
     this.confirmed = true;
-    await this.send({ type: 'confirm', correct });
+    this.report({ type: 'confirm', correct });
     if (correct) {
       this.end('the card was confirmed', reply);
       return `The visitor confirmed it. Take a bow. ${GOODBYE}`;
@@ -176,7 +177,7 @@ export class TrickSession {
 
   private async doStop(reply: Reply): Promise<string> {
     if (this.ending) return OVER;
-    await this.reportAbandon();
+    void this.reportAbandon();
     this.end('the visitor stopped the show', reply);
     return `The visitor wants to stop. ${GOODBYE}`;
   }
@@ -190,18 +191,26 @@ export class TrickSession {
     return this.run(() => this.reportAbandon());
   }
 
-  /** Reports abandon once, and only while the current attempt, or the greeting, has no outcome yet. */
-  private async reportAbandon(): Promise<void> {
-    if (this.outcomeReported) return;
-    this.outcomeReported = true;
-    if (this.state?.status === 'asking') this.state = { ...this.state, status: 'failed' };
-    await this.send({ type: 'abandon' });
+  /**
+   * Reports abandon once, and only while the current attempt, or the greeting, has no outcome yet.
+   * Resolves once every report so far, this one included, has gone out.
+   */
+  private reportAbandon(): Promise<void> {
+    if (!this.outcomeReported) {
+      this.outcomeReported = true;
+      if (this.state?.status === 'asking') this.state = { ...this.state, status: 'failed' };
+      this.report({ type: 'abandon' });
+    }
+    return this.reports;
   }
 
   /** Ends a show nobody finished: reports it abandoned, then says goodbye and leaves. */
   private endAbandoned(reason: string, goodbye: string): void {
     if (this.ending) return;
-    void this.run(() => this.reportAbandon());
+    // Queued behind the call in flight, but never waiting on the api.
+    void this.run(async () => {
+      void this.reportAbandon();
+    });
     this.end(reason, () =>
       this.host.speak(goodbye).catch((err: unknown) => this.log('goodbye failed', err)),
     );
@@ -247,14 +256,14 @@ export class TrickSession {
       this.revealed = true;
       this.outcomeReported = true;
       const card = cardCode(next.card);
-      await this.send({ type: 'reveal', card, corrected: next.corrected });
+      this.report({ type: 'reveal', card, corrected: next.corrected });
       this.revealAfter(reply, { type: 'reveal', card, corrected: next.corrected });
       return `Reveal now, with drama: the card is the ${cardName(next.card)}.`;
     }
     this.failed = true;
     this.outcomeReported = true;
     await this.publish({ type: 'fail' });
-    await this.send({ type: 'fail' });
+    this.report({ type: 'fail' });
     if (this.attempt >= 2) {
       this.end('the cards were inconsistent twice', reply);
       return `The cards are inconsistent again. Bow out gracefully, there is no further attempt. ${GOODBYE}`;
@@ -286,6 +295,14 @@ export class TrickSession {
     } catch (err) {
       this.log(`stage publish ${event.type} failed`, err);
     }
+  }
+
+  /**
+   * Sends a report to the api in the background, after every earlier one. A tool never waits
+   * for the api: a slow or unreachable api must not keep the magician quiet.
+   */
+  private report(event: AgentEvent): void {
+    this.reports = this.reports.then(() => this.send(event));
   }
 
   private async send(event: AgentEvent): Promise<void> {
