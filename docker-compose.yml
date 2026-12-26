@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: magician-postgres
+    environment:
+      POSTGRES_USER: magician
+      POSTGRES_PASSWORD: magician
+      POSTGRES_DB: magician
+    ports:
+      - "54330:5432"
+    volumes:
+      - magician-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U magician -d magician"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  magician-postgres:
+    name: magician-postgres

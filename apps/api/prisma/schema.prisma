@@ -1,0 +1,39 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ShowStatus {
+  STARTED
+  REVEALED
+  FAILED
+  ABANDONED
+}
+
+model Show {
+  id           String      @id @default(cuid())
+  roomName     String      @unique
+  seed         Int
+  status       ShowStatus  @default(STARTED)
+  revealedCard String?
+  corrected    Boolean     @default(false)
+  confirmed    Boolean?
+  createdAt    DateTime    @default(now())
+  endedAt      DateTime?
+  events       ShowEvent[]
+}
+
+model ShowEvent {
+  id        String   @id @default(cuid())
+  showId    String
+  show      Show     @relation(fields: [showId], references: [id], onDelete: Cascade)
+  type      String
+  payload   Json
+  createdAt DateTime @default(now())
+
+  @@index([showId, createdAt])
+}
