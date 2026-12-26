@@ -20,12 +20,19 @@ describe('voiceOptions', () => {
     expect(voiceOptions({ ...env, ELEVEN_VOICE_ID: ' abc123 ' }).voiceId).toBe('abc123');
   });
 
-  it('is tuned to perform: loose stability, some style, speaker boost on', () => {
+  it('is tuned to be lively: low stability, plenty of style, speaker boost on', () => {
     const settings = voiceOptions(env).voiceSettings;
-    expect(settings?.stability).toBeGreaterThanOrEqual(0.35);
-    expect(settings?.stability).toBeLessThanOrEqual(0.45);
-    expect(settings?.style).toBeGreaterThan(0);
+    expect(settings?.stability).toBeGreaterThanOrEqual(0.25);
+    expect(settings?.stability).toBeLessThanOrEqual(0.35);
+    expect(settings?.style).toBeGreaterThanOrEqual(0.5);
+    expect(settings?.style).toBeLessThanOrEqual(0.6);
     expect(settings?.use_speaker_boost).toBe(true);
+  });
+
+  it('can try another ElevenLabs model from the environment, and stays on flash otherwise', () => {
+    expect(voiceOptions({ ...env, ELEVEN_MODEL: ' eleven_v4_turbo ' }).model).toBe('eleven_v4_turbo');
+    expect(voiceOptions({ ...env, ELEVEN_MODEL: '' }).model).toBe(VOICE_MODEL);
+    expect(voiceEnv({ ELEVEN_API_KEY: 'k', OPENAI_API_KEY: 'o', ELEVEN_MODEL: 'eleven_v4_turbo' }).ELEVEN_MODEL).toBe('eleven_v4_turbo');
   });
 });
 

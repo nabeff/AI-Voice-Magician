@@ -16,17 +16,20 @@ export const VOICE_MODEL = 'eleven_flash_v2_5';
 export interface VoiceEnv {
   ELEVEN_API_KEY: string;
   ELEVEN_VOICE_ID?: string;
+  /** Optional: another ElevenLabs model to try, such as eleven_v4_turbo. */
+  ELEVEN_MODEL?: string;
 }
 
 type MagicianVoiceEnv = VoiceEnv & { OPENAI_API_KEY: string };
 
 /**
  * The variables the voice reads, optional ones included. The required ones are checked at
- * startup; ELEVEN_VOICE_ID is optional, so it has to be picked up here.
+ * startup; ELEVEN_VOICE_ID and ELEVEN_MODEL are optional, so they are picked up here.
  */
 export function voiceEnv(source: Record<string, string | undefined>): MagicianVoiceEnv {
   const env: MagicianVoiceEnv = { ELEVEN_API_KEY: source.ELEVEN_API_KEY ?? '', OPENAI_API_KEY: source.OPENAI_API_KEY ?? '' };
   if (source.ELEVEN_VOICE_ID !== undefined) env.ELEVEN_VOICE_ID = source.ELEVEN_VOICE_ID;
+  if (source.ELEVEN_MODEL !== undefined) env.ELEVEN_MODEL = source.ELEVEN_MODEL;
   return env;
 }
 
@@ -35,10 +38,10 @@ export function voiceOptions(env: VoiceEnv): elevenlabs.TTSOptions {
   return {
     apiKey: env.ELEVEN_API_KEY,
     voiceId: env.ELEVEN_VOICE_ID?.trim() || DEFAULT_VOICE_ID,
-    model: VOICE_MODEL,
-    // Tuned to perform rather than to read: looser stability lets the delivery rise and fall,
-    // a touch of style adds character, speaker boost keeps the voice close and present.
-    voiceSettings: { stability: 0.4, similarity_boost: 0.8, style: 0.3, use_speaker_boost: true, speed: 1 },
+    model: env.ELEVEN_MODEL?.trim() || VOICE_MODEL,
+    // Tuned for a lively showman rather than a reader: low stability lets the delivery rise
+    // and fall, plenty of style adds the voice's own character, speaker boost keeps it close.
+    voiceSettings: { stability: 0.3, similarity_boost: 0.8, style: 0.55, use_speaker_boost: true, speed: 1.05 },
   };
 }
 

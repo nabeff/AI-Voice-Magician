@@ -60,6 +60,12 @@ describe('PERSONA', () => {
     expect(PERSONA).toContain('pass the number of the spread on screen');
   });
 
+  it('plays an upbeat, delighted showman, with exclamations and laughter in the words', () => {
+    expect(PERSONA).toContain('Optimistic, warm and delighted');
+    expect(PERSONA).toContain('Exclamations are welcome');
+    expect(PERSONA).toContain('"Ha!"');
+  });
+
   it('names every tool the magician can call', () => {
     for (const tool of ['begin_trick', 'record_answer', 'repeat_spread', 'confirm_reveal', 'stop_show']) {
       expect(PERSONA).toContain(tool);
