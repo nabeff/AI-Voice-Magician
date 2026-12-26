@@ -154,4 +154,38 @@ describe('TrickSession', () => {
     await playHonest(s, stage, cardCode(DECK[3]!));
     await expect(s.begin()).resolves.toContain('over');
   });
+
+  it('two recordAnswer calls fired together are two answers to steps 1 then 2', async () => {
+    await s.begin();
+    const a = s.recordAnswer(true);
+    const b = s.recordAnswer(false);
+    await Promise.all([a, b]);
+    const answers = reporter.events.filter((e) => e.type === 'answer');
+    expect(answers.map((e) => e.step)).toEqual([1, 2]);
+    expect(stage.events.at(-1)).toMatchObject({ type: 'spread', step: 3 });
+  });
+
+  it('confirmReveal fired right after the last answer reports confirm after the reveal', async () => {
+    await s.begin();
+    const card = cardCode(DECK[3]!);
+    for (let i = 0; i < 6; i++) {
+      const last = stage.events.at(-1);
+      if (last?.type !== 'spread') throw new Error('expected spread');
+      await s.recordAnswer(last.cards.includes(card));
+    }
+    const last = stage.events.at(-1);
+    if (last?.type !== 'spread') throw new Error('expected spread');
+    const a = s.recordAnswer(last.cards.includes(card));
+    const b = s.confirmReveal(true);
+    await Promise.all([a, b]);
+    expect(reporter.events.slice(-2).map((e) => e.type)).toEqual(['reveal', 'confirm']);
+  });
+
+  it('confirmReveal reports at most once', async () => {
+    await s.begin();
+    await playHonest(s, stage, cardCode(DECK[3]!));
+    await s.confirmReveal(true);
+    await expect(s.confirmReveal(true)).resolves.toContain('already');
+    expect(reporter.events.filter((e) => e.type === 'confirm')).toHaveLength(1);
+  });
 });

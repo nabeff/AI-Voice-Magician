@@ -25,6 +25,8 @@ export class TrickSession {
   private state: ShowState | undefined;
   private attempt = 0; // 0 before begin, then 1, then 2 for the fresh attempt
   private revealed = false;
+  private confirmed = false;
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly meta: DispatchMetadata,
@@ -33,7 +35,11 @@ export class TrickSession {
     private readonly log: (msg: string, err?: unknown) => void,
   ) {}
 
-  async begin(): Promise<string> {
+  begin(): Promise<string> {
+    return this.run(() => this.doBegin());
+  }
+
+  private async doBegin(): Promise<string> {
     if (this.state?.status === 'asking') return RUNNING;
     // One fresh attempt is allowed, and only after a fail.
     if (this.attempt >= 2 || (this.attempt === 1 && this.state?.status !== 'failed')) return OVER;
@@ -43,31 +49,59 @@ export class TrickSession {
     return this.handle(started.next);
   }
 
-  async recordAnswer(inSpread: boolean): Promise<string> {
+  recordAnswer(inSpread: boolean): Promise<string> {
+    return this.run(() => this.doRecordAnswer(inSpread));
+  }
+
+  private async doRecordAnswer(inSpread: boolean): Promise<string> {
     if (this.state?.status !== 'asking') return this.state ? OVER : 'The show has not begun yet.';
     const spread = currentSpread(this.state);
-    await this.send({ type: 'answer', step: spread.step, kind: spread.kind, inSpread });
     const result = answer(this.state, inSpread);
     this.state = result.state;
+    await this.send({ type: 'answer', step: spread.step, kind: spread.kind, inSpread });
     return this.handle(result.next);
   }
 
-  async repeatSpread(): Promise<string> {
+  repeatSpread(): Promise<string> {
+    return this.run(() => this.doRepeatSpread());
+  }
+
+  private async doRepeatSpread(): Promise<string> {
     if (this.state?.status !== 'asking') return this.state ? OVER : 'The show has not begun yet.';
     return this.handle({ type: 'spread', spread: currentSpread(this.state) });
   }
 
-  async confirmReveal(correct: boolean): Promise<string> {
+  confirmReveal(correct: boolean): Promise<string> {
+    return this.run(() => this.doConfirmReveal(correct));
+  }
+
+  private async doConfirmReveal(correct: boolean): Promise<string> {
     if (!this.revealed) return NOT_REVEALED;
+    if (this.confirmed) return 'The reveal was already confirmed.';
+    this.confirmed = true;
     await this.send({ type: 'confirm', correct });
     return correct ? 'Take a bow and thank the visitor.' : 'Take it with good humour and thank the visitor.';
   }
 
-  async abandon(): Promise<void> {
+  abandon(): Promise<void> {
+    return this.run(() => this.doAbandon());
+  }
+
+  private async doAbandon(): Promise<void> {
     if (this.state?.status !== 'asking') return;
     this.state = { ...this.state, status: 'failed' };
     this.attempt = 2; // an abandoned show is not offered again
     await this.send({ type: 'abandon' });
+  }
+
+  /** Run one public call at a time, in call order, so state and reports never interleave. */
+  private run<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(fn);
+    this.queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   }
 
   private async handle(next: Next): Promise<string> {
