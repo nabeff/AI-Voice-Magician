@@ -66,6 +66,11 @@ describe('Shows (e2e)', () => {
     expect(res.body.id).toBe(showId);
     expect(res.body.status).toBe('STARTED');
     expect(res.body.events.map((e: { type: string }) => e.type)).toEqual(['answer', 'reveal']);
+    expect(res.body).not.toHaveProperty('seed');
+    expect(Object.keys(res.body).sort()).toEqual(
+      ['confirmed', 'corrected', 'createdAt', 'endedAt', 'events', 'id', 'revealedCard', 'roomName', 'status'],
+    );
+    expect(Object.keys(res.body.events[0]).sort()).toEqual(['createdAt', 'payload', 'type']);
   });
 
   it('GET /shows/:id returns 404 for an unknown show', () =>

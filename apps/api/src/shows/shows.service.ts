@@ -35,10 +35,24 @@ export class ShowsService {
     }
   }
 
+  // The seed drives the trick, so it never leaves the server.
   async findOne(id: string) {
     const show = await this.prisma.show.findUnique({
       where: { id },
-      include: { events: { orderBy: { createdAt: 'asc' } } },
+      select: {
+        id: true,
+        roomName: true,
+        status: true,
+        revealedCard: true,
+        corrected: true,
+        confirmed: true,
+        createdAt: true,
+        endedAt: true,
+        events: {
+          select: { type: true, payload: true, createdAt: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
     });
     if (!show) throw new NotFoundException(`Show ${id} not found`);
     return show;
