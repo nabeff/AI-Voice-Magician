@@ -6,10 +6,11 @@ import {
   RoomContext,
   useAudioPlayback,
   useDataChannel,
+  useLocalParticipant,
   useTrackVolume,
   useVoiceAssistant,
 } from '@livekit/components-react';
-import { MediaDeviceFailure, Room, RoomEvent } from 'livekit-client';
+import { type LocalAudioTrack, MediaDeviceFailure, Room, RoomEvent } from 'livekit-client';
 import {
   useCallback,
   useEffect,
@@ -72,7 +73,7 @@ export function StageFrame({ step = null, mark = true, children, meter, aside, e
       </header>
       <section className="table-top relative z-0 min-h-0 py-4 sm:py-6">{children}</section>
       <div className="lamp-falloff z-10" aria-hidden />
-      <footer className="relative z-20 grid h-16 grid-cols-[1fr_auto_1fr] items-center gap-4 pb-3 sm:h-20 sm:pb-5">
+      <footer className="relative z-20 grid h-16 grid-cols-[1fr_auto_1fr] items-center gap-3 pb-3 sm:gap-4 sm:h-20 sm:pb-5">
         <div className="justify-self-start">{aside}</div>
         <div>{meter}</div>
         <div className="justify-self-end text-right">{end}</div>
@@ -100,8 +101,8 @@ export function StageView({ state, meter, onBegin, onLeave, notice }: StageViewP
     <StageFrame
       step={state.phase === 'spread' ? state.step : null}
       mark={live}
-      meter={<div className="meter-slot" data-shown={seated || undefined}>{meter ?? <VoiceMeter level={0} />}</div>}
-      aside={seated && onLeave ? <TextButton onClick={onLeave} quiet>Leave the table</TextButton> : null}
+      meter={<div className="meter-slot" data-shown={seated || undefined}>{meter ?? <VoiceMeter magician={0} visitor={0} />}</div>}
+      aside={seated && onLeave ? <TextButton onClick={onLeave} quiet short="Leave">Leave the table</TextButton> : null}
       end={seated ? notice : null}
     >
       <TableTop state={state} onBegin={onBegin} />
@@ -200,10 +201,37 @@ function BeginButton({ onClick, children }: { onClick?: () => void; children: st
   );
 }
 
-function TextButton({ onClick, children, quiet = false }: { onClick?: () => void; children: string; quiet?: boolean }) {
+function TextButton({
+  onClick,
+  children,
+  quiet = false,
+  short,
+}: {
+  onClick?: () => void;
+  children: string;
+  quiet?: boolean;
+  /** A shorter label for phones, where the footer is tight. The full label stays the name. */
+  short?: string;
+}) {
   return (
-    <button type="button" onClick={onClick} className={quiet ? 'text-button text-button--quiet' : 'text-button'}>
-      {children}
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={short ? children : undefined}
+      className={quiet ? 'text-button text-button--quiet' : 'text-button'}
+    >
+      {short ? (
+        <>
+          <span className="sm:hidden" aria-hidden>
+            {short}
+          </span>
+          <span className="hidden sm:inline" aria-hidden>
+            {children}
+          </span>
+        </>
+      ) : (
+        children
+      )}
     </button>
   );
 }
@@ -338,7 +366,7 @@ export function Stage() {
         state={state}
         onBegin={begin}
         onLeave={leave}
-        meter={room ? <MagicianMeter /> : undefined}
+        meter={room ? <Voices /> : undefined}
         notice={room ? <SoundPrompt /> : null}
       />
     </RoomContext.Provider>
@@ -387,11 +415,13 @@ function StageLink({ state, dispatch }: { state: StageState; dispatch: Dispatch 
   return null;
 }
 
-/** The magician's voice level, on its own so its 30 updates a second only redraw the meter. */
-function MagicianMeter() {
+/** Both voices, on their own so their 30 updates a second only redraw the meter. */
+function Voices() {
   const { audioTrack } = useVoiceAssistant();
-  const volume = useTrackVolume(audioTrack);
-  return <VoiceMeter level={Math.min(1, volume * 1.8)} />;
+  const magician = useTrackVolume(audioTrack);
+  const { microphoneTrack } = useLocalParticipant();
+  const visitor = useTrackVolume(microphoneTrack?.track as LocalAudioTrack | undefined);
+  return <VoiceMeter magician={Math.min(1, magician * 1.8)} visitor={Math.min(1, visitor * 1.8)} />;
 }
 
 /** Only shows when the browser holds back sound until the visitor taps. */

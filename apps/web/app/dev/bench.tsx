@@ -1,7 +1,7 @@
 'use client';
 
 import { DECK, cardCode } from '@magician/trick';
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardFace } from '@/components/card-face';
 import { HeardMarker } from '@/components/heard-marker';
 import { Reveal } from '@/components/reveal';
@@ -60,6 +60,8 @@ interface BenchProps {
   view: View;
   /** Heard view: the answer on the marker. */
   answer: boolean;
+  /** Whether the two voices talk, for the voice strip. */
+  talk: boolean;
   /** Pauses every animation this many milliseconds in, for still frames. */
   freeze: number | null;
   count: number;
@@ -69,23 +71,24 @@ interface BenchProps {
   auto: number;
 }
 
-export function Bench({ view: initialView, answer, freeze, count, controls, from, auto }: BenchProps) {
+export function Bench({ view: initialView, answer, talk, freeze, count, controls, from, auto }: BenchProps) {
   const [view, setView] = useState<View>(initialView);
   const [step, setStep] = useState(1);
   const [replay, setReplay] = useState(0);
-  const level = useFakeLevel(freeze === null);
+  const voices = useFakeConversation(talk);
+  const meter = <VoiceMeter magician={voices.magician} visitor={voices.visitor} />;
 
   const cards = spreadFor(step, count);
   const frozen: CSSProperties | undefined =
     freeze === null ? undefined : ({ '--freeze': `${freeze}ms` } as CSSProperties);
 
   if (view === 'deck') return <DeckSheet />;
-  if (view === 'show') return <ShowRun from={from} auto={auto} controls={controls} level={level} />;
+  if (view === 'show') return <ShowRun from={from} auto={auto} controls={controls} meter={meter} />;
   const screen = SCREENS[view];
   if (screen) {
     return (
       <div className={freeze === null ? undefined : 'frozen'} style={frozen}>
-        <StageView state={screen} meter={<VoiceMeter level={view === 'greeting' ? level : 0} />} onLeave={() => {}} />
+        <StageView state={screen} meter={meter} onLeave={() => {}} />
       </div>
     );
   }
@@ -94,7 +97,7 @@ export function Bench({ view: initialView, answer, freeze, count, controls, from
     <div className={freeze === null ? undefined : 'frozen'} style={frozen}>
       <StageFrame
         step={view === 'spread' || view === 'heard' ? step : null}
-        meter={<VoiceMeter level={freeze === null ? level : 0.55} />}
+        meter={meter}
       >
         {view === 'spread' || view === 'heard' ? (
           <div className="relative h-full">
@@ -117,7 +120,7 @@ export function Bench({ view: initialView, answer, freeze, count, controls, from
   );
 }
 
-function ShowRun({ from, auto, controls, level }: { from: number; auto: number; controls: boolean; level: number }) {
+function ShowRun({ from, auto, controls, meter }: { from: number; auto: number; controls: boolean; meter: ReactNode }) {
   const [at, setAt] = useState(Math.min(Math.max(0, from), SHOW.length - 1));
   useEffect(() => {
     if (!auto || at >= SHOW.length - 1) return;
@@ -127,7 +130,7 @@ function ShowRun({ from, auto, controls, level }: { from: number; auto: number; 
   const state = SHOW[at] ?? SHOW[0]!;
   return (
     <>
-      <StageView state={state} meter={<VoiceMeter level={level} />} onLeave={() => {}} onBegin={() => setAt(1)} />
+      <StageView state={state} meter={meter} onLeave={() => {}} onBegin={() => setAt(1)} />
       {controls && (
         <nav className="fixed bottom-5 right-5 z-30 flex gap-4 text-[12px] text-[var(--chalk-faint)]">
           <BenchButton onClick={() => setAt((i) => (i + 1) % SHOW.length)}>{`Next (${state.phase})`}</BenchButton>
@@ -156,21 +159,30 @@ function spreadFor(step: number, count: number): string[] {
   return [...base, ...extra.slice(0, count - base.length)];
 }
 
-/** Speech shaped fake level: phrases and pauses. */
-function useFakeLevel(running: boolean): number {
-  const [level, setLevel] = useState(0);
+/**
+ * A fake conversation for the voice strip: the magician talks in phrases, then the visitor
+ * answers briefly, then a pause, over and over.
+ */
+function useFakeConversation(running: boolean): { magician: number; visitor: number } {
+  const [voices, setVoices] = useState({ magician: 0, visitor: 0 });
   useEffect(() => {
     if (!running) return;
     const start = performance.now();
     const id = setInterval(() => {
       const t = (performance.now() - start) / 1000;
-      const phrase = Math.max(0, Math.sin(t * 0.9)) ** 0.6;
-      const syllable = 0.55 + 0.45 * Math.abs(Math.sin(t * 7.3) * Math.sin(t * 3.1));
-      setLevel(phrase * syllable);
-    }, 60);
+      const cycle = t % 6;
+      // Syllables: a rough, uneven pulse, like speech, never a clean sine.
+      const syllable = (a: number, b: number) =>
+        Math.max(0.08, Math.abs(Math.sin(t * a)) ** 1.6 * (0.55 + 0.45 * Math.abs(Math.sin(t * b + 1.3))));
+      // Magician from 0 to 3.4 s, in two phrases; the visitor from 3.9 to 4.8 s; then quiet.
+      const phrase = cycle < 3.4 ? Math.max(0, Math.sin((cycle / 3.4) * Math.PI * 2 - 0.3)) ** 0.4 * 0.8 + 0.2 : 0;
+      const magician = cycle < 3.4 ? phrase * syllable(11.3, 2.9) : 0;
+      const visitor = cycle > 3.9 && cycle < 4.8 ? Math.sin(((cycle - 3.9) / 0.9) * Math.PI) ** 0.5 * syllable(13.1, 3.7) * 0.8 : 0;
+      setVoices({ magician, visitor });
+    }, 50);
     return () => clearInterval(id);
   }, [running]);
-  return level;
+  return voices;
 }
 
 function DeckSheet() {

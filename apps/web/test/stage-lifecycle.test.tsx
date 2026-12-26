@@ -93,6 +93,7 @@ vi.mock('@livekit/components-react', () => ({
   },
   useVoiceAssistant: () => ({ agent: link.agent, audioTrack: undefined }),
   useTrackVolume: () => 0,
+  useLocalParticipant: () => ({ microphoneTrack: undefined }),
   useAudioPlayback: () => ({ canPlayAudio: true, startAudio: async () => {} }),
 }));
 

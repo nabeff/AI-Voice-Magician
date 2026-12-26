@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StageView } from '@/components/stage';
-import { VoiceMeter, stringPoints } from '@/components/voice-meter';
+import { STRIP_MID, VoiceMeter, barsPath, pushColumn, type Column } from '@/components/voice-meter';
 
 // jsdom has no ResizeObserver; the spread only needs one to exist.
 globalThis.ResizeObserver ??= class {
@@ -45,27 +45,35 @@ describe('StageView', () => {
 
 describe('VoiceMeter', () => {
   it('treats a level that is not a number as silence', () => {
-    render(<VoiceMeter level={Number.NaN} />);
-    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('0');
+    render(<VoiceMeter magician={Number.NaN} visitor={Number.NaN} />);
+    for (const meter of screen.getAllByRole('meter')) expect(meter.getAttribute('aria-valuenow')).toBe('0');
+  });
+
+  it('shows both voices, named, with their own levels', () => {
+    render(<VoiceMeter magician={0.5} visitor={0.25} />);
+    expect(screen.getByRole('group', { name: 'Voices' })).toBeTruthy();
+    expect(screen.getByRole('meter', { name: "The magician's voice" }).getAttribute('aria-valuenow')).toBe('0.5');
+    expect(screen.getByRole('meter', { name: 'Your voice' }).getAttribute('aria-valuenow')).toBe('0.25');
+    expect(screen.getByText('Magician')).toBeTruthy();
+    expect(screen.getByText('You')).toBeTruthy();
   });
 });
 
-describe('the voice string', () => {
-  it('lies straight between its pins in silence', () => {
-    for (const [, y] of stringPoints(0, 1234)) expect(y).toBe(0);
+describe('the conversation strip', () => {
+  it('keeps the newest columns, newest last', () => {
+    let history: Column[] = [];
+    for (let i = 0; i < 5; i++) history = pushColumn(history, { magician: i / 10, visitor: 0 }, 3);
+    expect(history.map((c) => c.magician)).toEqual([0.2, 0.3, 0.4]);
   });
 
-  it('stays pinned at both ends however loud the voice, and moves in between', () => {
-    const points = stringPoints(1, 777);
-    expect(points[0]).toEqual([0, 0]);
-    expect(points.at(-1)?.[0]).toBe(1);
-    expect(points.at(-1)?.[1]).toBe(0);
-    expect(Math.max(...points.map(([, y]) => Math.abs(y)))).toBeGreaterThan(0.2);
-    expect(Math.max(...points.map(([, y]) => Math.abs(y)))).toBeLessThanOrEqual(1);
-  });
-
-  it('names itself as the magician\'s voice', () => {
-    render(<VoiceMeter level={0.4} />);
-    expect(screen.getByRole('meter', { name: "The magician's voice" })).toBeTruthy();
+  it('draws nothing for silence, the magician above the line and the visitor below it', () => {
+    expect(barsPath([{ magician: 0, visitor: 0 }], 'magician', 0)).toBe('');
+    const up = barsPath([{ magician: 1, visitor: 0 }], 'magician', 0);
+    const down = barsPath([{ magician: 0, visitor: 1 }], 'visitor', 0);
+    // Each bar is M x from V to: where the bar ends tells the side.
+    const end = (d: string) => Number(/V([\d.]+)/.exec(d)?.[1]);
+    expect(end(up)).toBeLessThan(STRIP_MID);
+    expect(end(down)).toBeGreaterThan(STRIP_MID);
+    expect(barsPath([{ magician: 1, visitor: 0 }], 'visitor', 0)).toBe('');
   });
 });
