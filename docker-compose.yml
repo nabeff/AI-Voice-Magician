@@ -1,3 +1,8 @@
+# docker compose up --build serves the stage on http://localhost:3000 and the API on http://localhost:4000.
+# Secrets (LiveKit, OpenAI, AGENT_SECRET) come from the repo root .env, see .env.example.
+# WEB_PORT and API_PORT change the host ports, for example WEB_PORT=3001 docker compose up --build.
+# postgres alone (docker compose up -d postgres) is the local database for development and the api e2e tests.
+
 services:
   postgres:
     image: postgres:17
@@ -15,6 +20,84 @@ services:
       interval: 2s
       timeout: 5s
       retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: magician-api
+    container_name: magician-api
+    init: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # The api needs LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET and AGENT_SECRET from .env to start.
+      DATABASE_URL: postgresql://magician:magician@postgres:5432/magician
+      PORT: "4000"
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:${WEB_PORT:-3000}}
+    ports:
+      - "${API_PORT:-4000}:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    # A missing variable stops the api at boot, so it gives up after a few tries instead of looping.
+    restart: on-failure:5
+
+  agent:
+    build:
+      context: .
+      dockerfile: apps/agent/Dockerfile
+    image: magician-agent
+    container_name: magician-agent
+    init: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      API_URL: http://api:4000
+    depends_on:
+      api:
+        condition: service_healthy
+    # Healthy once the worker is registered with LiveKit. Without LiveKit and OpenAI keys it exits at once
+    # with a message naming the missing variables, so it retries a few times and then stays stopped
+    # instead of restarting forever. The rest of the stack keeps running.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8081/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: on-failure:3
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Inlined into the browser bundle at build time: the address the visitor's browser uses for the API.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:${API_PORT:-4000}}
+    image: magician-web
+    container_name: magician-web
+    init: true
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
 
 volumes:
   magician-postgres:

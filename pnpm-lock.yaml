@@ -96,6 +96,9 @@ importers:
       livekit-server-sdk:
         specifier: ^2.21.0
         version: 2.21.0
+      prisma:
+        specifier: ^6.19.3
+        version: 6.19.3(typescript@6.0.3)
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -124,9 +127,6 @@ importers:
       '@types/supertest':
         specifier: ^7.2.1
         version: 7.2.1
-      prisma:
-        specifier: ^6.19.3
-        version: 6.19.3(typescript@6.0.3)
       supertest:
         specifier: ^7.3.2
         version: 7.3.2
