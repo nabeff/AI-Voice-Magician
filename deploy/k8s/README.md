@@ -61,7 +61,7 @@ Without the Secret the api still starts: `/health` works, `POST /shows` answers 
 
 ## Start the agent
 
-The local overlay keeps the agent at 0 replicas, because without keys it exits at once. After adding `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY` and `AGENT_SECRET` to `.env`, update the Secret as above, then:
+The local overlay keeps the agent at 0 replicas, because without keys it exits at once. After adding `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY`, `ELEVEN_API_KEY` and `AGENT_SECRET` to `.env` (and `ELEVEN_VOICE_ID` if you want a voice other than the default), update the Secret as above, then:
 
 ```sh
 kubectl -n magician rollout restart deploy/api

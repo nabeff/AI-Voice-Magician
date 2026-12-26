@@ -1,5 +1,5 @@
 # The LiveKit voice agent. No Service: it dials out to LiveKit and posts events to the api.
-# It needs LIVEKIT_*, OPENAI_API_KEY and AGENT_SECRET from magician-env, and API_URL from
+# It needs LIVEKIT_*, OPENAI_API_KEY, ELEVEN_API_KEY and AGENT_SECRET from magician-env, and API_URL from
 # magician-config. Its health server on 8081 answers once the worker is registered with LiveKit.
 apiVersion: apps/v1
 kind: Deployment

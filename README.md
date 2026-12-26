@@ -4,7 +4,7 @@
 
 <br>
 
-**AI Voice Magician** is a card trick performed by a voice. You open the stage, press Begin, and the magician greets you: "Hello, visitor or stranger. Since you ran this, you are probably wondering what this is about." You think of any card. The stage fans out spreads of cards, you say yes or no out loud, and the magician names your card. The voice is the OpenAI Realtime model running on LiveKit, but the card is never its call. A small, fully tested engine picks every spread and names the card. The engine decides, the model performs.
+**AI Voice Magician** is a card trick performed by a voice. You open the stage, press Begin, and the magician greets you: "Hello, visitor or stranger. Since you ran this, you are probably wondering what this is about." You think of any card. The stage fans out spreads of cards, you say yes or no out loud, and the magician names your card. The magician listens through the OpenAI Realtime model and speaks with an ElevenLabs voice, on LiveKit, but the card is never its call. A small, fully tested engine picks every spread and names the card. The engine decides, the model performs.
 
 ## How the trick works
 
@@ -27,24 +27,26 @@ The engine shuffles the order of every spread, so the layout never hints at the 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/media/architecture-dark.svg">
-  <img alt="Architecture of one show. The stage calls POST /shows on the API, which stores the show in PostgreSQL, dispatches the magician by name and returns a LiveKit token. Stage and magician join one LiveKit room, with audio both ways and stage events on the data topic stage. The voice model calls record_answer, the trick session asks the engine for the next spread or the card, publishes stage events and reports events to the API with a shared secret." src="./docs/media/architecture.svg" width="100%">
+  <img alt="Architecture of one show. The stage calls POST /shows on the API, which stores the show in PostgreSQL, dispatches the magician by name and returns a LiveKit token. Stage and magician join one LiveKit room, with audio both ways and stage events on the data topic stage. The realtime model hears the answer and calls record_answer, ElevenLabs speaks its replies, the trick session asks the engine for the next spread or the card, publishes stage events and reports events to the API with a shared secret." src="./docs/media/architecture.svg" width="100%">
 </picture>
 
 A pnpm and Turborepo monorepo, TypeScript everywhere.
 
 - **apps/web** is the stage, in Next.js. It calls `POST /shows`, joins the LiveKit room with the token, plays the magician's voice and animates every spread and the reveal from stage events.
 - **apps/api** is NestJS with Prisma and PostgreSQL. `POST /shows` creates the show, mints a LiveKit token for its room and dispatches the magician. It also serves `GET /shows/:id`, `GET /stats` (shows performed and how often the revealed card was confirmed), `GET /health` and `POST /internal/shows/:id/events` for the magician.
-- **apps/agent** is the magician, on LiveKit Agents for Node.js with the OpenAI Realtime model. Five tools (`begin_trick`, `record_answer`, `repeat_spread`, `confirm_reveal`, `stop_show`) drive a `TrickSession` that talks to the engine, publishes stage events on the `stage` topic, reports every answer and the outcome to the api, and ends the show.
+- **apps/agent** is the magician, on LiveKit Agents for Node.js. The OpenAI Realtime model listens, takes turns and calls the tools, and answers in text that ElevenLabs flash speaks. Five tools (`begin_trick`, `record_answer`, `repeat_spread`, `confirm_reveal`, `stop_show`) drive a `TrickSession` that talks to the engine, publishes stage events on the `stage` topic, reports every answer and the outcome to the api, and ends the show.
 - **packages/trick** is the engine. Pure TypeScript with no I/O, and the only code that builds a spread or names a card.
 - **packages/contracts** holds the zod schemas for the show response, the dispatch metadata, stage events and agent events, shared by all three apps.
 
 ## Design decisions
 
-**The engine decides, the model performs.** The model never sees the deck. Its tools return plain instructions such as "Spread 3 is on screen. Ask whether their card is among these cards." and only at the reveal the name of the card. Because the question is always "is your card here?", the model can reword its patter freely and an answer still means the same thing. The persona never explains the method and never names a card a tool did not return.
+**The engine decides, the model performs.** The model never sees the deck. Its tools return facts as JSON, never lines to read out, such as `{"status":"spread_on_screen","spread":3,"spreadsLeftAfterThis":4,"recovering":false}`, and only at the reveal the name of the card. Because the question is always "is your card here?", the persona asks it in fresh words every time and an answer still means the same thing. The persona never explains the method and never names a card a tool did not return.
 
 **Finding one wrong answer.** Visitors slip, and speech gets misheard. A trick that names the wrong card after one slip is a bad trick, so the engine adds a parity spread and, only when it is needed, three locate spreads and a check spread. Exhaustive tests run every card through an honest show, through a slip at each of the first seven spreads, and through every slip in the first seven combined with a slip during recovery.
 
 **Explicit agent dispatch.** The magician registers with LiveKit under the name `magician`, so it never joins a room on its own. The api dispatches it to the room of one show, with the show id and the seed as metadata. One show, one room, one magician, and the seed never reaches the browser.
+
+**The first word comes first.** The opening line is fixed copy, so it goes straight to the voice the moment the visitor's microphone is up, without waiting for the language model, while the realtime connection opens alongside. The ElevenLabs connection opens while the room connects, and the worker keeps a warm job process. Every show logs `first audio N ms after the job started`. Tools never wait on the api either: reports go out in the background, in order.
 
 **The card is named, then it flips.** The tool that reveals the card only hands the name to the model. The card goes on screen once the speech that names it has finished playing, so the stage never spoils the line.
 
@@ -52,19 +54,19 @@ A pnpm and Turborepo monorepo, TypeScript everywhere.
 
 **Ports, so the session is tested without LiveKit.** `TrickSession` depends on a stage port, a report port and a host port for the voice and the room, not on LiveKit. Its tests play whole shows against fakes and fake timers, including tool calls fired at the same time, a fresh attempt after a failed show or a wrong card, the reveal waiting for its line, every way a show ends, and a stage or api that fails. The api keeps LiveKit behind a gateway too, and its end to end tests swap in a fake.
 
-**A rate limit on `POST /shows`, and a cap on every show.** Every show spends LiveKit minutes and OpenAI tokens. The api allows 5 new shows per minute per address, which caps how often shows start, and the magician ends every show after at most 6 minutes, which bounds how long each one runs. Visitor tokens expire after 10 minutes. Behind a reverse proxy, `TRUST_PROXY=1` makes the limit see the visitor's address. When the limit hits, the stage says the magician is resting.
+**A rate limit on `POST /shows`, and a cap on every show.** Every show spends LiveKit minutes, OpenAI tokens and ElevenLabs characters. The api allows 5 new shows per minute per address, which caps how often shows start, and the magician ends every show after at most 6 minutes, which bounds how long each one runs. Visitor tokens expire after 10 minutes. Behind a reverse proxy, `TRUST_PROXY=1` makes the limit see the visitor's address. When the limit hits, the stage says the magician is resting.
 
 **The api starts without LiveKit.** LiveKit settings are read when a show starts, not at boot. Without them `/health` still answers, and `POST /shows` answers 502 with one log line naming the missing variables and leaves no show row behind. Without `AGENT_SECRET` the events endpoint refuses every call.
 
 ## Run it locally
 
-You need Docker, a LiveKit Cloud project and an OpenAI API key.
+You need Docker, a LiveKit Cloud project, an OpenAI API key and an ElevenLabs API key.
 
 ```sh
 cp .env.example .env
 ```
 
-Fill in `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY` and `AGENT_SECRET` (any long random string, for example from `openssl rand -hex 32`). Then:
+Fill in `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY`, `ELEVEN_API_KEY` and `AGENT_SECRET` (any long random string, for example from `openssl rand -hex 32`). `ELEVEN_VOICE_ID` is optional: any ElevenLabs voice your account can use, including a Voice Library voice you added. Without it the magician speaks with Brian, a premade deep American voice. Then:
 
 ```sh
 docker compose up --build
@@ -92,7 +94,7 @@ The same stack also runs on a local kind cluster with kustomize: `pnpm k8s:up` b
 
 ## Tests
 
-`pnpm test` runs 129 unit tests: 20 for the engine, 8 for the contracts, 10 for the api, 55 for the magician and 36 for the stage.
+`pnpm test` runs 146 unit tests: 20 for the engine, 8 for the contracts, 10 for the api, 69 for the magician and 39 for the stage.
 
 `pnpm --filter api test:e2e` runs 24 end to end tests against the compose PostgreSQL on port 54330, in its own `e2e` schema. They boot the real NestJS app and call it over HTTP, with LiveKit behind a fake gateway (one file runs with no LiveKit settings at all). They cover starting a show and the dispatch, the agent secret, storing events, a wrong card and the fresh attempt, stats, abandoning stale shows, the health check with the database up and down, the rate limit, and the api without LiveKit.
 
