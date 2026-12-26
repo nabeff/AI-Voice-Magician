@@ -110,7 +110,7 @@ body {
 /* Table layers: the deck sits dead centre, where the spreads deal from. */
 
 .table-layers {
-  --deck-w: clamp(84px, calc(24cqh * 63 / 88), 124px);
+  --deck-w: clamp(96px, calc(28cqh * 63 / 88), 148px);
   --deck-h: calc(var(--deck-w) * 88 / 63);
   position: relative;
   width: 100%;
@@ -149,7 +149,7 @@ body {
 }
 
 .deck {
-  --w: var(--deck-w, 124px);
+  --w: var(--deck-w, 148px);
   position: relative;
   width: var(--w);
   height: calc(var(--w) * 88 / 63);
@@ -645,7 +645,7 @@ body {
 
 .reveal-fit {
   /* Card plus caption fit the table height; the card never crowds a narrow table. */
-  --w: min(280px, calc((100cqh - 124px) * 63 / 88), 56cqw);
+  --w: min(330px, calc((100cqh - 124px) * 63 / 88), 62cqw);
   width: var(--w);
   height: calc(var(--w) * 88 / 63);
 }

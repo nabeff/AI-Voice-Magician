@@ -7,14 +7,14 @@ import { jitter } from './noise';
 
 const RATIO = CARD_H / CARD_W;
 /** How much of each card stays visible beside its neighbour, as a share of its width. */
-const MIN_STEP = 0.4;
+const MIN_STEP = 0.36;
 const MAX_STEP = 0.6;
 /** Rows overlap so the lower row covers only the bottom of the row above. */
 const MIN_PITCH = 0.6;
 const MAX_PITCH = 1.06;
 const SAG = 0.13;
 const MAX_TILT = 8;
-const MAX_CARD = 150;
+const MAX_CARD = 184;
 const MAX_ROWS = 4;
 
 export interface Placed {
@@ -87,5 +87,27 @@ export function layoutFan(codes: readonly string[], width: number, height: numbe
     });
   }
 
-  return { cardWidth: Math.floor(w), cards };
+  // Row lean, jitter and the turn of the end cards can still reach past the table edge on a
+  // narrow table: if they do, shrink the whole fan about the centre until it fits.
+  const scale = Math.min(1, (width / 2) / reachOf(cards, w, h, 'x'), (height / 2) / reachOf(cards, w, h, 'y'));
+  if (scale < 1) {
+    for (const card of cards) {
+      card.x *= scale;
+      card.y *= scale;
+    }
+  }
+  return { cardWidth: Math.floor(w * scale), cards };
+}
+
+/** How far the farthest corner of any card reaches from the centre along one axis. */
+function reachOf(cards: Placed[], w: number, h: number, axis: 'x' | 'y'): number {
+  let far = 0;
+  for (const card of cards) {
+    const a = (card.rotate * Math.PI) / 180;
+    const cos = Math.abs(Math.cos(a));
+    const sin = Math.abs(Math.sin(a));
+    const half = axis === 'x' ? cos * (w / 2) + sin * (h / 2) : sin * (w / 2) + cos * (h / 2);
+    far = Math.max(far, Math.abs(card[axis]) + half);
+  }
+  return far || 1;
 }
