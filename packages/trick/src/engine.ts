@@ -1,5 +1,5 @@
 import { type Card, DECK } from './cards';
-import { dataBits, parityBit } from './code';
+import { LOCATE_SETS, dataBits, parityBit, xorTruth } from './code';
 import { createRng, shuffle } from './rng';
 
 export type SpreadKind = 'main' | 'parity' | 'locate' | 'check';
@@ -21,6 +21,8 @@ export type Next =
 
 const DATA_STEPS = 6;
 const PARITY_STEP = DATA_STEPS + 1;
+const LOCATE_FIRST = PARITY_STEP + 1; // steps 8..10
+const CHECK_STEP = LOCATE_FIRST + LOCATE_SETS.length; // step 11
 
 /** Cards (as DECK picks) whose secret value v satisfies the predicate. */
 function cardsWhere(order: number[], pick: (v: number) => boolean): Card[] {
@@ -35,14 +37,24 @@ function cardsWhere(order: number[], pick: (v: number) => boolean): Card[] {
 export function currentSpread(state: ShowState): Spread {
   if (state.status !== 'asking') throw new Error('show is not asking');
   const step = state.answers.length + 1;
-  // Steps 1..6 ask "is your card in here?" for data bit k; step 7 asks for the parity bit.
-  const k = step - 1;
-  const pick =
-    step === PARITY_STEP ? (v: number) => parityBit(v) : (v: number) => dataBits(v)[k] === true;
+  if (step > CHECK_STEP) throw new Error('show has no more spreads');
+  let kind: SpreadKind = 'main';
+  let pick = (v: number): boolean => dataBits(v)[step - 1] === true; // steps 1..6: data bit k
+  if (step === PARITY_STEP) {
+    kind = 'parity';
+    pick = parityBit;
+  } else if (step >= LOCATE_FIRST && step < CHECK_STEP) {
+    kind = 'locate';
+    const set = LOCATE_SETS[step - LOCATE_FIRST] as readonly number[];
+    pick = (v) => xorTruth(v, set);
+  } else if (step === CHECK_STEP) {
+    kind = 'check';
+    pick = (v) => LOCATE_SETS.reduce((acc, set) => acc !== xorTruth(v, set), false);
+  }
   const cards = cardsWhere(state.order, pick);
   // Display order is shuffled so the layout never hints at the coding. Deterministic per step.
   const shown = shuffle(cards, createRng(state.seed * 31 + step));
-  return { step, kind: step === PARITY_STEP ? 'parity' : 'main', cards: shown };
+  return { step, kind, cards: shown };
 }
 
 /** Rebuild v from the six data answers (bit k = answer k). */
@@ -50,22 +62,49 @@ function valueOf(answers: boolean[]): number {
   return answers.slice(0, DATA_STEPS).reduce((v, yes, k) => v | (yes ? 1 << k : 0), 0);
 }
 
-function nextFor(state: ShowState): { state: ShowState; next: Next } {
-  if (state.answers.length < PARITY_STEP) {
-    return { state, next: { type: 'spread', spread: currentSpread(state) } };
-  }
-  const v = valueOf(state.answers);
-  // The parity answer must equal the XOR of the data answers. A v of 52..63 names no card.
-  // Task 3 replaces this fail branch with recovery.
-  if (v >= 52 || parityBit(v) !== state.answers[DATA_STEPS]) {
-    const failed: ShowState = { ...state, status: 'failed' };
-    return { state: failed, next: { type: 'fail', reason: 'inconsistent' } };
-  }
-  const revealed: ShowState = { ...state, status: 'revealed' };
+function fail(state: ShowState): { state: ShowState; next: Next } {
+  return { state: { ...state, status: 'failed' }, next: { type: 'fail', reason: 'inconsistent' } };
+}
+
+function reveal(state: ShowState, v: number, corrected: boolean): { state: ShowState; next: Next } {
   return {
-    state: revealed,
-    next: { type: 'reveal', card: DECK[state.order[v] as number] as Card, corrected: false },
+    state: { ...state, status: 'revealed' },
+    next: { type: 'reveal', card: DECK[state.order[v] as number] as Card, corrected },
   };
+}
+
+/** After all 11 answers: find the one wrong answer among the first seven, or give up. */
+function recover(state: ShowState): { state: ShowState; next: Next } {
+  const a = state.answers;
+  const locate = [7, 8, 9].map((i) => a[i] as boolean);
+  // The check answer must equal the XOR of the three locate answers, else a slip hit recovery.
+  if (a[10] !== locate.reduce((acc, b) => acc !== b, false)) return fail(state);
+  // Syndrome bit r: the locate answer against what the first seven say. It spells the wrong position + 1.
+  const syndrome = LOCATE_SETS.reduce((s, set, r) => {
+    const mine = set.reduce((acc, j) => acc !== a[j], false);
+    return s | ((locate[r] !== mine ? 1 : 0) << r);
+  }, 0);
+  if (syndrome === 0) return fail(state);
+  const fixed = a.slice(0, PARITY_STEP);
+  fixed[syndrome - 1] = !fixed[syndrome - 1];
+  const v = valueOf(fixed);
+  if (v >= 52 || parityBit(v) !== fixed[DATA_STEPS]) return fail(state);
+  return reveal(state, v, true);
+}
+
+function nextFor(state: ShowState): { state: ShowState; next: Next } {
+  const n = state.answers.length;
+  if (n === PARITY_STEP) {
+    const v = valueOf(state.answers);
+    // Parity mismatch means one slip somewhere in the seven (maybe in a high bit, so v may look
+    // like 52..63). Go to recovery. A pass with v >= 52 needs two or more slips: give up.
+    if (parityBit(v) !== state.answers[DATA_STEPS]) {
+      return { state, next: { type: 'spread', spread: currentSpread(state) } };
+    }
+    return v >= 52 ? fail(state) : reveal(state, v, false);
+  }
+  if (n === CHECK_STEP) return recover(state);
+  return { state, next: { type: 'spread', spread: currentSpread(state) } };
 }
 
 /** Begin a show. The seed fixes the secret order, so each show lays out its cards differently. */
