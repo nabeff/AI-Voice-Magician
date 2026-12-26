@@ -16,8 +16,20 @@ interface RevealProps {
 /** Width the SVG draws at before CSS fits it to the table. Only the aspect ratio matters. */
 const DRAW_W = 280;
 
-/** When the face has turned, in milliseconds. The caption speaks then, not before. */
-export const REVEAL_NAME_AT = 900;
+/** How long the card takes to lift and turn, in milliseconds. The stylesheet reads it as --reveal-ms. */
+export const REVEAL_MS = 1150;
+
+/** Share of the turn at which the face has come round: the 74% frame of reveal-flip in globals.css. */
+const FACE_LANDS = 0.74;
+
+/**
+ * When the caption names the card: the moment the face lands, so the name and the face arrive
+ * together. The reveal only reaches the stage once the magician has said the name out loud,
+ * so the caption confirms what was said and spoils nothing. The stylesheet reads it as --name-at.
+ */
+export const REVEAL_NAME_AT = Math.round(REVEAL_MS * FACE_LANDS);
+
+const TIMING = { '--reveal-ms': `${REVEAL_MS}ms`, '--name-at': `${REVEAL_NAME_AT}ms` } as CSSProperties;
 
 /** The visitor's card: lifts off the table, turns over and settles in front. */
 export function Reveal({ code, size }: RevealProps) {
@@ -39,7 +51,7 @@ export function Reveal({ code, size }: RevealProps) {
   }, [name]);
 
   return (
-    <figure className="reveal flex flex-col items-center">
+    <figure className="reveal flex flex-col items-center" style={TIMING}>
       <div className={`reveal-travel relative${fixed ? '' : ' reveal-fit'}`} style={box} aria-hidden>
         <div className="reveal-shadow" />
         <div className="reveal-flip h-full w-full">

@@ -587,7 +587,7 @@ body {
 
 .reveal-travel {
   perspective: 1300px;
-  animation: reveal-travel 1150ms cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  animation: reveal-travel var(--reveal-ms) cubic-bezier(0.3, 0.7, 0.2, 1) both;
   animation-delay: calc(0ms - var(--freeze, 0ms));
 }
 
@@ -595,7 +595,7 @@ body {
   position: relative;
   transform-style: preserve-3d;
   transform: rotateY(180deg);
-  animation: reveal-flip 1150ms var(--ease-flip) both;
+  animation: reveal-flip var(--reveal-ms) var(--ease-flip) both;
   animation-delay: calc(0ms - var(--freeze, 0ms));
 }
 
@@ -618,7 +618,7 @@ body {
   filter: blur(18px);
   transform: translateY(18px) scale(0.98);
   opacity: 0.85;
-  animation: reveal-shadow 1150ms cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  animation: reveal-shadow var(--reveal-ms) cubic-bezier(0.3, 0.7, 0.2, 1) both;
   animation-delay: calc(0ms - var(--freeze, 0ms));
 }
 
@@ -637,13 +637,13 @@ body {
   background-position: 120% 0;
   opacity: 0;
   mix-blend-mode: soft-light;
-  animation: reveal-sheen 1150ms ease-out both;
+  animation: reveal-sheen var(--reveal-ms) ease-out both;
   animation-delay: calc(0ms - var(--freeze, 0ms));
 }
 
 .reveal-caption {
   animation: reveal-caption 600ms var(--ease-deal) both;
-  animation-delay: calc(900ms - var(--freeze, 0ms));
+  animation-delay: calc(var(--name-at) - var(--freeze, 0ms));
 }
 
 @keyframes reveal-travel {
