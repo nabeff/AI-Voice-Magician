@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@magician/contracts": "workspace:*",
@@ -19,10 +20,14 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^24",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.5",
-    "typescript": "6"
+    "typescript": "6",
+    "vitest": "^5.1.2"
   }
 }

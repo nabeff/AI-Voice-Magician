@@ -13,8 +13,24 @@ interface CardFaceProps {
   size?: number;
 }
 
+const warned = new Set<string>();
+
+/** Parses a card code, or warns once and returns null, so one bad code never blanks the stage. */
+export function readCard(code: string): Card | null {
+  try {
+    return parseCard(code);
+  } catch {
+    if (!warned.has(code)) {
+      warned.add(code);
+      console.warn(`Unknown card code, showing the back instead: ${JSON.stringify(code)}`);
+    }
+    return null;
+  }
+}
+
 export function CardFace({ code, faceDown = false, size = 120 }: CardFaceProps) {
-  const card = parseCard(code);
+  const card = readCard(code);
+  const showFace = card !== null && !faceDown;
   const height = (size * CARD_H) / CARD_W;
   return (
     <svg
@@ -23,9 +39,9 @@ export function CardFace({ code, faceDown = false, size = 120 }: CardFaceProps) 
       height={height}
       viewBox={`0 0 ${CARD_W} ${CARD_H}`}
       role="img"
-      aria-label={faceDown ? 'A face down card' : cardName(card)}
+      aria-label={showFace ? cardName(card) : 'A face down card'}
     >
-      {faceDown ? <Back /> : <Face card={card} />}
+      {showFace ? <Face card={card} /> : <Back />}
     </svg>
   );
 }
