@@ -1,0 +1,313 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: var(--font-face), ui-sans-serif, system-ui, sans-serif;
+  --color-felt: #0a110f;
+  --color-chalk: #e9e2d2;
+}
+
+:root {
+  --felt: #0a110f;
+  --felt-lit: #25301f;
+  --chalk: #e9e2d2;
+  --chalk-dim: rgb(233 226 210 / 0.52);
+  --chalk-faint: rgb(233 226 210 / 0.28);
+
+  --card-stock: #f3ecdc;
+  --card-edge: #cfc4ab;
+  --ink-red: #a11d27;
+  --ink-black: #1b1815;
+  --ink-back: #8c1b24;
+
+  --ease-deal: cubic-bezier(0.16, 0.84, 0.24, 1);
+  --ease-flip: cubic-bezier(0.55, 0, 0.25, 1);
+
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--felt);
+  color: var(--chalk);
+}
+
+body {
+  font-family: var(--font-sans);
+  font-feature-settings: 'tnum' 1;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Stage: felt under one lamp. The pool sits over the table, not the page centre. */
+
+.stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: var(--felt);
+  background-image: radial-gradient(
+    ellipse 62% 58% at 50% 44%,
+    var(--felt-lit) 0%,
+    #17201a 38%,
+    #0c1411 72%,
+    #070b0a 100%
+  );
+}
+
+.stage::before {
+  /* Felt nap. */
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.22;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.lamp-falloff {
+  /* The same lamp lights the cards: those near the edge of the pool sit in shade. */
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 70% 72% at 50% 44%,
+    rgb(0 0 0 / 0) 52%,
+    rgb(0 0 0 / 0.28) 82%,
+    rgb(0 0 0 / 0.5) 100%
+  );
+}
+
+/* Cards */
+
+.card-svg {
+  display: block;
+  overflow: visible;
+}
+
+.card-index {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-feature-settings: 'tnum' 1, 'lnum' 1;
+}
+
+.card-court {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.card-body {
+  border-radius: calc(var(--w) * 3 / 63);
+  box-shadow:
+    0 0.5px 0 rgb(0 0 0 / 0.35),
+    0 1px 2px rgb(0 0 0 / 0.45),
+    0 6px 16px -4px rgb(0 0 0 / 0.55);
+}
+
+/* Spread */
+
+.spread-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  will-change: transform;
+}
+
+.spread-deal {
+  animation: deal 560ms var(--ease-deal) both;
+  animation-delay: calc(var(--delay, 0ms) - var(--freeze, 0ms));
+}
+
+.spread-collect {
+  animation: collect 340ms cubic-bezier(0.5, 0, 0.75, 0) both;
+  animation-delay: calc(var(--delay, 0ms) - var(--freeze, 0ms));
+}
+
+@keyframes deal {
+  from {
+    transform: translate(var(--from-x), var(--from-y)) rotate(var(--from-r));
+    opacity: 0;
+  }
+  3% {
+    opacity: 1;
+  }
+}
+
+@keyframes collect {
+  82% {
+    opacity: 1;
+  }
+  to {
+    transform: translate(var(--from-x), var(--from-y)) rotate(var(--from-r));
+    opacity: 0;
+  }
+}
+
+/* Reveal */
+
+.reveal {
+  perspective: 1400px;
+}
+
+.reveal-travel {
+  perspective: 1300px;
+  animation: reveal-travel 1150ms cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  animation-delay: calc(0ms - var(--freeze, 0ms));
+}
+
+.reveal-flip {
+  position: relative;
+  transform-style: preserve-3d;
+  transform: rotateY(180deg);
+  animation: reveal-flip 1150ms var(--ease-flip) both;
+  animation-delay: calc(0ms - var(--freeze, 0ms));
+}
+
+.reveal-side {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.reveal-side--face {
+  transform: rotateY(180deg);
+}
+
+.reveal-shadow {
+  position: absolute;
+  inset: 4% 3% -2% 3%;
+  border-radius: 6%;
+  background: rgb(0 0 0 / 0.55);
+  filter: blur(18px);
+  transform: translateY(18px) scale(0.98);
+  opacity: 0.85;
+  animation: reveal-shadow 1150ms cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  animation-delay: calc(0ms - var(--freeze, 0ms));
+}
+
+.reveal-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    rgb(255 250 235 / 0) 30%,
+    rgb(255 250 235 / 0.55) 48%,
+    rgb(255 250 235 / 0) 64%
+  );
+  background-size: 260% 100%;
+  background-position: 120% 0;
+  opacity: 0;
+  mix-blend-mode: soft-light;
+  animation: reveal-sheen 1150ms ease-out both;
+  animation-delay: calc(0ms - var(--freeze, 0ms));
+}
+
+.reveal-caption {
+  animation: reveal-caption 600ms var(--ease-deal) both;
+  animation-delay: calc(900ms - var(--freeze, 0ms));
+}
+
+@keyframes reveal-travel {
+  0% {
+    transform: translateY(46px) scale(0.8) rotate(-4deg);
+    opacity: 0;
+  }
+  9% {
+    opacity: 1;
+  }
+  58% {
+    transform: translateY(-10px) scale(1.035) rotate(0.8deg);
+  }
+  80% {
+    transform: translateY(1px) scale(0.997) rotate(-0.2deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes reveal-flip {
+  0%,
+  14% {
+    transform: rotateY(0deg);
+  }
+  74% {
+    transform: rotateY(186deg);
+  }
+  88% {
+    transform: rotateY(178.5deg);
+  }
+  100% {
+    transform: rotateY(180deg);
+  }
+}
+
+@keyframes reveal-shadow {
+  0% {
+    transform: translateY(4px) scale(0.82);
+    filter: blur(6px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.9;
+  }
+  55% {
+    transform: translateY(40px) scale(1.02);
+    filter: blur(28px);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(18px) scale(0.98);
+    filter: blur(18px);
+    opacity: 0.85;
+  }
+}
+
+@keyframes reveal-sheen {
+  0%,
+  62% {
+    opacity: 0;
+    background-position: 120% 0;
+  }
+  72% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    background-position: -20% 0;
+  }
+}
+
+@keyframes reveal-caption {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* A frozen bench frame: the bench sets a negative delay and pauses every animation. */
+
+.frozen,
+.frozen * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spread-deal,
+  .spread-collect,
+  .reveal-travel,
+  .reveal-flip,
+  .reveal-shadow,
+  .reveal-sheen,
+  .reveal-caption {
+    animation: none !important;
+  }
+  .spread-collect {
+    display: none;
+  }
+}
