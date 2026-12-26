@@ -8,6 +8,8 @@ import {
   currentSpread,
   startShow,
 } from '@magician/trick';
+import { MAX_SHOW_MS, SILENCE_AFTER_ASKING_MS, SILENCE_MS, SPEECH_MAX_MS } from './limits.js';
+import { withTimeout } from './timeout.js';
 
 export interface StagePort {
   publish(event: StageEvent): Promise<void>;
@@ -15,83 +17,214 @@ export interface StagePort {
 export interface ReportPort {
   report(event: AgentEvent): Promise<void>;
 }
+/** The magician's voice and the job it runs in. */
+export interface HostPort {
+  /** Has the magician speak now, following these instructions. Resolves once the speech has played. */
+  speak(instructions: string): Promise<void>;
+  /** Ends the job: the magician leaves the room. */
+  leave(reason: string): void;
+}
+
+/**
+ * Every tool call carries `reply`: it resolves once the magician has finished speaking the
+ * reply to that call. The card flips and the magician leaves only after the words that go with it.
+ */
+type Reply = Promise<void>;
 
 const OVER = 'The show is over. Thank the visitor and say goodbye.';
+const NOT_BEGUN = 'The show has not begun yet.';
 const RUNNING = 'The show is already running. Carry on with the current spread.';
 const NOT_REVEALED = 'There is no reveal to confirm yet.';
+const GOODBYE = 'Thank the visitor warmly and say a short goodbye.';
 
-/** Bridges the model's tools to the trick engine. No LiveKit in here. */
+/** What the visitor sees on the table, as far as the end of the show cares. */
+type Table = 'empty' | 'spread' | 'reveal' | 'bow';
+
+/** Bridges the model's tools to the trick engine and runs the show from greeting to goodbye. No LiveKit in here. */
 export class TrickSession {
   private state: ShowState | undefined;
   private attempt = 0; // 0 before begin, then 1, then 2 for the fresh attempt
   private revealed = false;
   private confirmed = false;
+  private failed = false; // the engine gave up, or the visitor said the card was wrong
+  private outcomeReported = false; // reveal, fail or abandon sent for the current attempt
+  private table: Table = 'empty';
+  private stageChanges = 0;
+  private ending = false;
   private queue: Promise<unknown> = Promise.resolve();
+  private showTimer: ReturnType<typeof setTimeout> | undefined;
+  private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly meta: DispatchMetadata,
     private readonly stage: StagePort,
     private readonly reporter: ReportPort,
+    private readonly host: HostPort,
     private readonly log: (msg: string, err?: unknown) => void,
   ) {}
 
-  begin(): Promise<string> {
-    return this.run(() => this.doBegin());
+  /* The clock */
+
+  /** The greeting starts: the show's time limit and the silence watch start with it. */
+  open(): void {
+    if (this.ending || this.showTimer) return;
+    this.showTimer = setTimeout(() => this.timeUp(), MAX_SHOW_MS);
+    this.watchSilence();
   }
 
-  private async doBegin(): Promise<string> {
+  /** The visitor said something. */
+  heard(): void {
+    if (this.ending || !this.showTimer) return;
+    this.watchSilence();
+  }
+
+  private watchSilence(): void {
+    clearTimeout(this.silenceTimer);
+    this.silenceTimer = setTimeout(() => {
+      void this.host
+        .speak('The visitor has been silent for a while. Ask once, lightly and in character, whether they are still there.')
+        .catch((err: unknown) => this.log('asking after a silent visitor failed', err));
+      this.silenceTimer = setTimeout(
+        () => this.endAbandoned('the visitor went silent', `The visitor has gone quiet. ${GOODBYE}`),
+        SILENCE_AFTER_ASKING_MS,
+      );
+    }, SILENCE_MS);
+  }
+
+  private timeUp(): void {
+    this.endAbandoned('the show ran out of time', `The show has run out of time. ${GOODBYE}`);
+  }
+
+  private stopClock(): void {
+    clearTimeout(this.showTimer);
+    clearTimeout(this.silenceTimer);
+    this.silenceTimer = undefined;
+  }
+
+  /* The tools */
+
+  begin(reply: Reply): Promise<string> {
+    return this.run(() => this.doBegin(reply));
+  }
+
+  private async doBegin(reply: Reply): Promise<string> {
+    if (this.ending) return OVER;
     if (this.state?.status === 'asking') return RUNNING;
-    // One fresh attempt is allowed, and only after a fail.
-    if (this.attempt >= 2 || (this.attempt === 1 && this.state?.status !== 'failed')) return OVER;
+    // One fresh attempt is allowed, and only after the first one failed.
+    if (this.attempt >= 2 || (this.attempt === 1 && !this.failed)) return OVER;
     this.attempt += 1;
+    this.revealed = false;
+    this.confirmed = false;
+    this.failed = false;
+    this.outcomeReported = false;
     const started = startShow(this.meta.seed + this.attempt - 1);
     this.state = started.state;
-    return this.handle(started.next);
+    return this.handle(started.next, reply);
   }
 
-  recordAnswer(inSpread: boolean): Promise<string> {
-    return this.run(() => this.doRecordAnswer(inSpread));
+  recordAnswer(inSpread: boolean, reply: Reply): Promise<string> {
+    return this.run(() => this.doRecordAnswer(inSpread, reply));
   }
 
-  private async doRecordAnswer(inSpread: boolean): Promise<string> {
-    if (this.state?.status !== 'asking') return this.state ? OVER : 'The show has not begun yet.';
+  private async doRecordAnswer(inSpread: boolean, reply: Reply): Promise<string> {
+    if (this.ending) return OVER;
+    if (this.state?.status !== 'asking') return this.state ? OVER : NOT_BEGUN;
     const spread = currentSpread(this.state);
     const result = answer(this.state, inSpread);
     this.state = result.state;
     await this.send({ type: 'answer', step: spread.step, kind: spread.kind, inSpread });
-    return this.handle(result.next);
+    return this.handle(result.next, reply);
   }
 
-  repeatSpread(): Promise<string> {
-    return this.run(() => this.doRepeatSpread());
+  repeatSpread(reply: Reply): Promise<string> {
+    return this.run(() => this.doRepeatSpread(reply));
   }
 
-  private async doRepeatSpread(): Promise<string> {
-    if (this.state?.status !== 'asking') return this.state ? OVER : 'The show has not begun yet.';
-    return this.handle({ type: 'spread', spread: currentSpread(this.state) });
+  private async doRepeatSpread(reply: Reply): Promise<string> {
+    if (this.ending) return OVER;
+    if (this.state?.status !== 'asking') return this.state ? OVER : NOT_BEGUN;
+    return this.handle({ type: 'spread', spread: currentSpread(this.state) }, reply);
   }
 
-  confirmReveal(correct: boolean): Promise<string> {
-    return this.run(() => this.doConfirmReveal(correct));
+  confirmReveal(correct: boolean, reply: Reply): Promise<string> {
+    return this.run(() => this.doConfirmReveal(correct, reply));
   }
 
-  private async doConfirmReveal(correct: boolean): Promise<string> {
-    if (!this.revealed) return NOT_REVEALED;
+  private async doConfirmReveal(correct: boolean, reply: Reply): Promise<string> {
+    if (!this.revealed) return this.ending ? OVER : NOT_REVEALED;
     if (this.confirmed) return 'The reveal was already confirmed.';
     this.confirmed = true;
     await this.send({ type: 'confirm', correct });
-    return correct ? 'Take a bow and thank the visitor.' : 'Take it with good humour and thank the visitor.';
+    if (correct) {
+      this.end('the card was confirmed', reply);
+      return `The visitor confirmed it. Take a bow. ${GOODBYE}`;
+    }
+    // A wrong card fails the attempt, exactly like the engine giving up.
+    this.failed = true;
+    await this.publish({ type: 'fail' });
+    if (this.attempt >= 2) {
+      this.end('the fresh attempt named the wrong card', reply);
+      return `That was not their card. Take it with good humour, there is no further attempt. ${GOODBYE}`;
+    }
+    return 'That was not their card. Bow out gracefully, smile about it, and offer one fresh attempt.';
   }
 
+  /** The visitor wants to stop, or declined the fresh attempt. */
+  stop(reply: Reply): Promise<string> {
+    return this.run(() => this.doStop(reply));
+  }
+
+  private async doStop(reply: Reply): Promise<string> {
+    if (this.ending) return OVER;
+    await this.reportAbandon();
+    this.end('the visitor stopped the show', reply);
+    return `The visitor wants to stop. ${GOODBYE}`;
+  }
+
+  /* Leaving */
+
+  /** The visitor left, or the job is ending: a show with no outcome yet is abandoned. Never speaks. */
   abandon(): Promise<void> {
-    return this.run(() => this.doAbandon());
+    this.ending = true;
+    this.stopClock();
+    return this.run(() => this.reportAbandon());
   }
 
-  private async doAbandon(): Promise<void> {
-    if (this.state?.status !== 'asking') return;
-    this.state = { ...this.state, status: 'failed' };
-    this.attempt = 2; // an abandoned show is not offered again
+  /** Reports abandon once, and only while the current attempt, or the greeting, has no outcome yet. */
+  private async reportAbandon(): Promise<void> {
+    if (this.outcomeReported) return;
+    this.outcomeReported = true;
+    if (this.state?.status === 'asking') this.state = { ...this.state, status: 'failed' };
     await this.send({ type: 'abandon' });
+  }
+
+  /** Ends a show nobody finished: reports it abandoned, then says goodbye and leaves. */
+  private endAbandoned(reason: string, goodbye: string): void {
+    if (this.ending) return;
+    void this.run(() => this.reportAbandon());
+    this.end(reason, () =>
+      this.host.speak(goodbye).catch((err: unknown) => this.log('goodbye failed', err)),
+    );
+  }
+
+  /**
+   * The one way a show ends: the table takes a bow unless the card is on it, the goodbye plays
+   * out, then the magician leaves. Runs once. It never blocks the queue, because the goodbye
+   * can only play once the tool call that started it has returned.
+   */
+  private end(reason: string, goodbye: Reply | (() => Promise<void>)): void {
+    if (this.ending) return;
+    this.ending = true;
+    this.stopClock();
+    void (async () => {
+      // After the call in flight, so the table it leaves behind is the one that counts.
+      await this.run(async () => {
+        if (this.table !== 'reveal' && this.table !== 'bow') await this.publish({ type: 'bow' });
+      });
+      const spoken = typeof goodbye === 'function' ? goodbye() : goodbye;
+      await withTimeout(spoken.catch(() => undefined), SPEECH_MAX_MS);
+      this.host.leave(reason);
+    })();
   }
 
   /** Run one public call at a time, in call order, so state and reports never interleave. */
@@ -104,7 +237,7 @@ export class TrickSession {
     return result;
   }
 
-  private async handle(next: Next): Promise<string> {
+  private async handle(next: Next, reply: Reply): Promise<string> {
     if (next.type === 'spread') {
       const { step, kind, cards } = next.spread;
       await this.publish({ type: 'spread', step, kind, cards: cards.map(cardCode) });
@@ -112,18 +245,42 @@ export class TrickSession {
     }
     if (next.type === 'reveal') {
       this.revealed = true;
+      this.outcomeReported = true;
       const card = cardCode(next.card);
-      await this.publish({ type: 'reveal', card, corrected: next.corrected });
       await this.send({ type: 'reveal', card, corrected: next.corrected });
+      this.revealAfter(reply, { type: 'reveal', card, corrected: next.corrected });
       return `Reveal now, with drama: the card is the ${cardName(next.card)}.`;
     }
+    this.failed = true;
+    this.outcomeReported = true;
     await this.publish({ type: 'fail' });
     await this.send({ type: 'fail' });
-    if (this.attempt >= 2) return 'The cards are inconsistent again. Bow out gracefully, there is no further attempt.';
+    if (this.attempt >= 2) {
+      this.end('the cards were inconsistent twice', reply);
+      return `The cards are inconsistent again. Bow out gracefully, there is no further attempt. ${GOODBYE}`;
+    }
     return 'The cards are inconsistent. Bow out gracefully and offer one fresh attempt.';
   }
 
+  /**
+   * The magician names the card, then it flips: the reveal goes on screen once the naming
+   * speech has played, or after the longest wait. Anything put on the table in between wins.
+   */
+  private revealAfter(reply: Reply, event: StageEvent): void {
+    this.table = 'reveal';
+    const change = ++this.stageChanges;
+    void withTimeout(reply.catch(() => undefined), SPEECH_MAX_MS).then(async () => {
+      if (this.stageChanges === change) await this.sendStage(event);
+    });
+  }
+
   private async publish(event: StageEvent): Promise<void> {
+    this.stageChanges++;
+    this.table = event.type === 'spread' ? 'spread' : event.type === 'reveal' ? 'reveal' : 'bow';
+    await this.sendStage(event);
+  }
+
+  private async sendStage(event: StageEvent): Promise<void> {
     try {
       await this.stage.publish(event);
     } catch (err) {

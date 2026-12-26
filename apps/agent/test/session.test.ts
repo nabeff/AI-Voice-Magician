@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, StageEvent } from '@magician/contracts';
 import { DECK, cardCode, cardName } from '@magician/trick';
+import { MAX_SHOW_MS, SILENCE_AFTER_ASKING_MS, SILENCE_MS, SPEECH_MAX_MS } from '../src/limits';
 import { TrickSession } from '../src/session';
 
 const meta = { showId: 'show-1', seed: 1 };
@@ -18,47 +19,102 @@ class FakeReporter {
   }
 }
 
+interface Speech {
+  promise: Promise<void>;
+  end: () => void;
+}
+/** A speech the test ends by hand, like the magician finishing a line. */
+function speech(): Speech {
+  let end = () => {};
+  const promise = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  return { promise, end };
+}
+
+/** The magician's voice and job: records what it was asked to say and when it left. */
+class FakeHost {
+  said: string[] = [];
+  left: string[] = [];
+  speeches: Speech[] = [];
+  speak(instructions: string) {
+    this.said.push(instructions);
+    const s = speech();
+    this.speeches.push(s);
+    return s.promise;
+  }
+  leave(reason: string) {
+    this.left.push(reason);
+  }
+}
+
+/** A reply that has already finished playing. */
+const SPOKEN = Promise.resolve();
+
 let stage: FakeStage;
 let reporter: FakeReporter;
+let host: FakeHost;
 let logs: string[];
 let s: TrickSession;
 const log = (msg: string) => logs.push(msg);
 
+/** Lets every pending promise run, including the ones the session starts in the background. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
 beforeEach(() => {
+  vi.useFakeTimers();
   stage = new FakeStage();
   reporter = new FakeReporter();
+  host = new FakeHost();
   logs = [];
-  s = new TrickSession(meta, stage, reporter, log);
+  s = new TrickSession(meta, stage, reporter, host, log);
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
-/** Answer honestly for a chosen card until the show stops asking. */
+/** Answer honestly for a chosen card until the show stops asking. Every reply has played. */
 async function playHonest(session: TrickSession, st: FakeStage, card: string): Promise<string> {
   let text = '';
   for (let i = 0; i < 20; i++) {
     const last = st.events.at(-1);
     if (last?.type !== 'spread') return text;
-    text = await session.recordAnswer(last.cards.includes(card));
+    text = await session.recordAnswer(last.cards.includes(card), SPOKEN);
+    await settle();
   }
   return text;
 }
 
 /** Say yes to every spread, which the engine cannot reconcile. */
-async function playIncoherent(session: TrickSession, st: FakeStage): Promise<string> {
+async function playIncoherent(session: TrickSession, st: FakeStage, reply: Promise<void> = SPOKEN): Promise<string> {
   let text = '';
-  while (st.events.at(-1)?.type === 'spread') text = await session.recordAnswer(true);
+  while (st.events.at(-1)?.type === 'spread') text = await session.recordAnswer(true, reply);
   return text;
+}
+
+/** Answer honestly up to the last spread, and return the answer that reveals the card. */
+async function upToReveal(card: string): Promise<boolean> {
+  await s.begin(SPOKEN);
+  for (let i = 0; i < 6; i++) {
+    const last = stage.events.at(-1);
+    if (last?.type !== 'spread') throw new Error('expected a spread');
+    await s.recordAnswer(last.cards.includes(card), SPOKEN);
+  }
+  const last = stage.events.at(-1);
+  if (last?.type !== 'spread') throw new Error('expected a spread');
+  return last.cards.includes(card);
 }
 
 describe('TrickSession', () => {
   it('begin publishes the first spread and reports nothing yet', async () => {
-    const text = await s.begin();
+    const text = await s.begin(SPOKEN);
     expect(stage.events[0]).toMatchObject({ type: 'spread', step: 1, kind: 'main' });
     expect(text).toContain('Spread 1 is on screen');
     expect(reporter.events).toEqual([]);
   });
 
   it('a full honest show reveals the right card, publishes it and reports every answer', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     const text = await playHonest(s, stage, cardCode(DECK[10]!));
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card: cardCode(DECK[10]!), corrected: false });
     expect(reporter.events.filter((e) => e.type === 'answer')).toHaveLength(7);
@@ -67,72 +123,72 @@ describe('TrickSession', () => {
   });
 
   it('repeatSpread republishes the same spread without moving the engine', async () => {
-    await s.begin();
-    await s.recordAnswer(true);
+    await s.begin(SPOKEN);
+    await s.recordAnswer(true, SPOKEN);
     const before = stage.events.at(-1);
-    await s.repeatSpread();
+    await s.repeatSpread(SPOKEN);
     expect(stage.events.at(-1)).toEqual(before);
     expect(reporter.events).toHaveLength(1);
   });
 
   it('a reporter that rejects never breaks the show', async () => {
-    const s2 = new TrickSession(meta, stage, { report: () => Promise.reject(new Error('down')) }, log);
-    await s2.begin();
-    await expect(s2.recordAnswer(true)).resolves.toContain('Spread 2');
+    const s2 = new TrickSession(meta, stage, { report: () => Promise.reject(new Error('down')) }, host, log);
+    await s2.begin(SPOKEN);
+    await expect(s2.recordAnswer(true, SPOKEN)).resolves.toContain('Spread 2');
     expect(logs.length).toBeGreaterThan(0);
   });
 
   it('a stage that rejects is logged and the instruction text is still returned', async () => {
-    const s2 = new TrickSession(meta, { publish: () => Promise.reject(new Error('down')) }, reporter, log);
-    await expect(s2.begin()).resolves.toContain('Spread 1');
+    const s2 = new TrickSession(meta, { publish: () => Promise.reject(new Error('down')) }, reporter, host, log);
+    await expect(s2.begin(SPOKEN)).resolves.toContain('Spread 1');
     expect(logs).toHaveLength(1);
   });
 
   it('abandon reports once and only while the show is running', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     await s.abandon();
     await s.abandon();
     expect(reporter.events.filter((e) => e.type === 'abandon')).toHaveLength(1);
   });
 
   it('abandon reports nothing after a reveal', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
     await s.abandon();
     expect(reporter.events.some((e) => e.type === 'abandon')).toBe(false);
   });
 
   it('recordAnswer after the reveal does not throw and tells the model the show is over', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
     const count = reporter.events.length;
-    await expect(s.recordAnswer(true)).resolves.toContain('over');
+    await expect(s.recordAnswer(true, SPOKEN)).resolves.toContain('over');
     expect(reporter.events).toHaveLength(count);
   });
 
   it('confirmReveal reports only after a reveal', async () => {
-    await s.begin();
-    await expect(s.confirmReveal(true)).resolves.toContain('no reveal');
+    await s.begin(SPOKEN);
+    await expect(s.confirmReveal(true, SPOKEN)).resolves.toContain('no reveal');
     expect(reporter.events).toEqual([]);
     await playHonest(s, stage, cardCode(DECK[3]!));
-    await s.confirmReveal(true);
+    await s.confirmReveal(true, SPOKEN);
     expect(reporter.events.at(-1)).toEqual({ type: 'confirm', correct: true });
   });
 
   it('begin while a show is running does not restart it', async () => {
-    await s.begin();
-    const text = await s.begin();
+    await s.begin(SPOKEN);
+    const text = await s.begin(SPOKEN);
     expect(text).toContain('already running');
     expect(stage.events).toHaveLength(1);
   });
 
   it('a fresh attempt after a fail starts a new show and reveals the right card', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     const text = await playIncoherent(s, stage);
     expect(text).toContain('fresh attempt');
     expect(stage.events.at(-1)).toEqual({ type: 'fail' });
     expect(reporter.events.at(-1)).toEqual({ type: 'fail' });
-    await expect(s.begin()).resolves.toContain('Spread 1 is on screen');
+    await expect(s.begin(SPOKEN)).resolves.toContain('Spread 1 is on screen');
     const card = cardCode(DECK[20]!);
     const reveal = await playHonest(s, stage, card);
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
@@ -140,25 +196,25 @@ describe('TrickSession', () => {
   });
 
   it('a third begin is refused after a second fail', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     await playIncoherent(s, stage);
-    await s.begin();
+    await s.begin(SPOKEN);
     await playIncoherent(s, stage);
     const published = stage.events.length;
-    await expect(s.begin()).resolves.toContain('over');
+    await expect(s.begin(SPOKEN)).resolves.toContain('over');
     expect(stage.events).toHaveLength(published);
   });
 
   it('begin after a reveal is refused', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
-    await expect(s.begin()).resolves.toContain('over');
+    await expect(s.begin(SPOKEN)).resolves.toContain('over');
   });
 
   it('two recordAnswer calls fired together are two answers to steps 1 then 2', async () => {
-    await s.begin();
-    const a = s.recordAnswer(true);
-    const b = s.recordAnswer(false);
+    await s.begin(SPOKEN);
+    const a = s.recordAnswer(true, SPOKEN);
+    const b = s.recordAnswer(false, SPOKEN);
     await Promise.all([a, b]);
     const answers = reporter.events.filter((e) => e.type === 'answer');
     expect(answers.map((e) => e.step)).toEqual([1, 2]);
@@ -166,26 +222,250 @@ describe('TrickSession', () => {
   });
 
   it('confirmReveal fired right after the last answer reports confirm after the reveal', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     const card = cardCode(DECK[3]!);
     for (let i = 0; i < 6; i++) {
       const last = stage.events.at(-1);
       if (last?.type !== 'spread') throw new Error('expected spread');
-      await s.recordAnswer(last.cards.includes(card));
+      await s.recordAnswer(last.cards.includes(card), SPOKEN);
     }
     const last = stage.events.at(-1);
     if (last?.type !== 'spread') throw new Error('expected spread');
-    const a = s.recordAnswer(last.cards.includes(card));
-    const b = s.confirmReveal(true);
+    const a = s.recordAnswer(last.cards.includes(card), SPOKEN);
+    const b = s.confirmReveal(true, SPOKEN);
     await Promise.all([a, b]);
     expect(reporter.events.slice(-2).map((e) => e.type)).toEqual(['reveal', 'confirm']);
   });
 
   it('confirmReveal reports at most once', async () => {
-    await s.begin();
+    await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
-    await s.confirmReveal(true);
-    await expect(s.confirmReveal(true)).resolves.toContain('already');
+    await s.confirmReveal(true, SPOKEN);
+    await expect(s.confirmReveal(true, SPOKEN)).resolves.toContain('already');
     expect(reporter.events.filter((e) => e.type === 'confirm')).toHaveLength(1);
+  });
+
+  it('the card goes on screen only once the magician has finished naming it', async () => {
+    const card = cardCode(DECK[5]!);
+    const naming = speech();
+    const text = await s.recordAnswer(await upToReveal(card), naming.promise);
+    expect(text).toContain(cardName(DECK[5]!));
+    expect(reporter.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
+    await settle();
+    expect(stage.events.at(-1)?.type).toBe('spread');
+    naming.end();
+    await settle();
+    expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
+  });
+
+  it('a naming speech that never ends still lets the card flip after the longest wait', async () => {
+    const card = cardCode(DECK[5]!);
+    await s.recordAnswer(await upToReveal(card), new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(SPEECH_MAX_MS - 1);
+    expect(stage.events.at(-1)?.type).toBe('spread');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
+  });
+
+  it('a confirmed card ends the show: the card stays on screen and the magician leaves after the goodbye', async () => {
+    await s.begin(SPOKEN);
+    await playHonest(s, stage, cardCode(DECK[3]!));
+    const goodbye = speech();
+    const text = await s.confirmReveal(true, goodbye.promise);
+    expect(text).toContain('goodbye');
+    await settle();
+    expect(host.left).toEqual([]);
+    goodbye.end();
+    await settle();
+    expect(host.left).toHaveLength(1);
+    expect(stage.events.at(-1)?.type).toBe('reveal');
+    expect(stage.events.some((e) => e.type === 'bow')).toBe(false);
+  });
+
+  it('a second fail bows out and leaves after the goodbye, with no abandon', async () => {
+    await s.begin(SPOKEN);
+    await playIncoherent(s, stage);
+    await s.begin(SPOKEN);
+    const goodbye = speech();
+    const text = await playIncoherent(s, stage, goodbye.promise);
+    expect(text).toContain('no further attempt');
+    expect(stage.events.at(-1)).toEqual({ type: 'fail' });
+    await settle();
+    expect(host.left).toEqual([]);
+    goodbye.end();
+    await settle();
+    expect(host.left).toHaveLength(1);
+    expect(reporter.events.some((e) => e.type === 'abandon')).toBe(false);
+  });
+
+  it('declining the fresh attempt bows out and leaves, and is not reported as abandoned', async () => {
+    await s.begin(SPOKEN);
+    await playIncoherent(s, stage);
+    const goodbye = speech();
+    const text = await s.stop(goodbye.promise);
+    expect(text).toContain('goodbye');
+    await settle();
+    expect(stage.events.at(-1)?.type === 'fail' || stage.events.at(-1)?.type === 'bow').toBe(true);
+    goodbye.end();
+    await settle();
+    expect(host.left).toHaveLength(1);
+    expect(reporter.events.some((e) => e.type === 'abandon')).toBe(false);
+  });
+
+  it('a visitor who wants to stop mid show gets a goodbye, a bow, and the show is abandoned', async () => {
+    await s.begin(SPOKEN);
+    await s.recordAnswer(true, SPOKEN);
+    const goodbye = speech();
+    const text = await s.stop(goodbye.promise);
+    expect(text).toContain('goodbye');
+    await settle();
+    expect(reporter.events.at(-1)).toEqual({ type: 'abandon' });
+    expect(stage.events.at(-1)).toEqual({ type: 'bow' });
+    expect(host.left).toEqual([]);
+    goodbye.end();
+    await settle();
+    expect(host.left).toHaveLength(1);
+  });
+
+  it('a goodbye that never ends still lets the magician leave after the longest wait', async () => {
+    await s.begin(SPOKEN);
+    await s.stop(new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(SPEECH_MAX_MS - 1);
+    expect(host.left).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(host.left).toHaveLength(1);
+  });
+
+  it('a wrong card fails that attempt, bows, and offers the one fresh attempt', async () => {
+    await s.begin(SPOKEN);
+    await playHonest(s, stage, cardCode(DECK[3]!));
+    const text = await s.confirmReveal(false, SPOKEN);
+    expect(text).toContain('fresh attempt');
+    expect(reporter.events.at(-1)).toEqual({ type: 'confirm', correct: false });
+    expect(stage.events.at(-1)).toEqual({ type: 'fail' });
+    await settle();
+    expect(host.left).toEqual([]);
+    await expect(s.begin(SPOKEN)).resolves.toContain('Spread 1 is on screen');
+    const card = cardCode(DECK[30]!);
+    await expect(playHonest(s, stage, card)).resolves.toContain(cardName(DECK[30]!));
+    expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
+  });
+
+  it('a wrong card on the fresh attempt bows out and leaves, and a third attempt is refused', async () => {
+    await s.begin(SPOKEN);
+    await playIncoherent(s, stage);
+    await s.begin(SPOKEN);
+    await playHonest(s, stage, cardCode(DECK[3]!));
+    const text = await s.confirmReveal(false, SPOKEN);
+    expect(text).toContain('no further attempt');
+    expect(stage.events.at(-1)).toEqual({ type: 'fail' });
+    await settle();
+    expect(host.left).toHaveLength(1);
+    await expect(s.begin(SPOKEN)).resolves.toContain('over');
+  });
+
+  it('every tool says the show is over once it has ended', async () => {
+    await s.begin(SPOKEN);
+    await s.stop(SPOKEN);
+    await settle();
+    const published = stage.events.length;
+    for (const text of [await s.begin(SPOKEN), await s.recordAnswer(true, SPOKEN), await s.repeatSpread(SPOKEN), await s.stop(SPOKEN)]) {
+      expect(text).toContain('over');
+    }
+    expect(stage.events).toHaveLength(published);
+    expect(host.left).toHaveLength(1);
+  });
+
+  it('a visitor who leaves during the greeting is reported as abandoned', async () => {
+    await s.abandon();
+    expect(reporter.events).toEqual([{ type: 'abandon' }]);
+  });
+
+  it('a visitor who leaves after a fail is not reported as abandoned: the show already failed', async () => {
+    await s.begin(SPOKEN);
+    await playIncoherent(s, stage);
+    await s.abandon();
+    expect(reporter.events.some((e) => e.type === 'abandon')).toBe(false);
+  });
+
+  it('a visitor who leaves during the fresh attempt is reported as abandoned', async () => {
+    await s.begin(SPOKEN);
+    await playIncoherent(s, stage);
+    await s.begin(SPOKEN);
+    await s.abandon();
+    expect(reporter.events.at(-1)).toEqual({ type: 'abandon' });
+  });
+
+  describe('time limits', () => {
+    it('a show that runs too long ends with a goodbye, a bow and an abandon', async () => {
+      s.open();
+      await s.begin(SPOKEN);
+      for (let t = 0; t < MAX_SHOW_MS; t += SILENCE_MS - 1000) {
+        s.heard();
+        await vi.advanceTimersByTimeAsync(Math.min(SILENCE_MS - 1000, MAX_SHOW_MS - 1 - t));
+      }
+      expect(host.left).toEqual([]);
+      const before = host.said.length;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(host.said.length).toBe(before + 1);
+      expect(host.said.at(-1)).toContain('goodbye');
+      expect(reporter.events.at(-1)).toEqual({ type: 'abandon' });
+      expect(stage.events.at(-1)).toEqual({ type: 'bow' });
+      expect(host.left).toEqual([]);
+      host.speeches.at(-1)!.end();
+      await settle();
+      expect(host.left).toHaveLength(1);
+    });
+
+    it('silence makes the magician ask once, and more silence ends the show as abandoned', async () => {
+      s.open();
+      await vi.advanceTimersByTimeAsync(SILENCE_MS - 1);
+      expect(host.said).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(host.said).toHaveLength(1);
+      expect(host.said[0]).toContain('still there');
+      host.speeches[0]!.end();
+      await vi.advanceTimersByTimeAsync(SILENCE_AFTER_ASKING_MS - 1);
+      expect(host.said).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(host.said).toHaveLength(2);
+      expect(host.said[1]).toContain('goodbye');
+      expect(reporter.events).toEqual([{ type: 'abandon' }]);
+      expect(stage.events.at(-1)).toEqual({ type: 'bow' });
+      host.speeches[1]!.end();
+      await settle();
+      expect(host.left).toHaveLength(1);
+    });
+
+    it('the visitor speaking resets the silence, also after the magician asked', async () => {
+      s.open();
+      await vi.advanceTimersByTimeAsync(SILENCE_MS - 1000);
+      s.heard();
+      await vi.advanceTimersByTimeAsync(SILENCE_MS - 1000);
+      expect(host.said).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(host.said).toHaveLength(1);
+      s.heard();
+      await vi.advanceTimersByTimeAsync(SILENCE_AFTER_ASKING_MS);
+      expect(host.said).toHaveLength(1);
+      expect(host.left).toEqual([]);
+    });
+
+    it('no timer outlives the show', async () => {
+      s.open();
+      await s.begin(SPOKEN);
+      await s.stop(SPOKEN);
+      await settle();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(MAX_SHOW_MS);
+      expect(host.said).toEqual([]);
+      expect(host.left).toHaveLength(1);
+    });
+
+    it('a visitor who leaves stops every timer', async () => {
+      s.open();
+      await s.abandon();
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });

@@ -6,8 +6,10 @@ import { ParticipantKind, type RemoteParticipant, RoomEvent } from '@livekit/rtc
 import { AGENT_NAME, DispatchMetadata, STAGE_TOPIC } from '@magician/contracts';
 import { z } from 'zod';
 import { ApiReporter } from './api-client.js';
+import { VISITOR_WAIT_MS } from './limits.js';
 import { PERSONA } from './persona.js';
-import { type StagePort, TrickSession } from './session.js';
+import { replyPlayed } from './reply.js';
+import { type HostPort, type StagePort, TrickSession } from './session.js';
 import { withTimeout } from './timeout.js';
 
 const REQUIRED_ENV = [
@@ -25,9 +27,6 @@ const WORKER_COMMANDS = new Set(['dev', 'start', 'connect']);
 
 /** A warm voice for the magician, one of the realtime model's built in voices. */
 const VOICE = 'ash';
-
-/** How long the magician waits for the visitor to join before leaving. */
-const VISITOR_WAIT_MS = 90_000;
 
 function missingEnv(): string[] {
   return REQUIRED_ENV.filter((name) => !process.env[name]?.trim());
@@ -70,7 +69,7 @@ function magicianTools(trick: TrickSession) {
       description:
         'Start the trick and put the first spread of cards on screen. Call it once the visitor has a secret card in mind, ' +
         'and again only if a tool offered a fresh attempt and the visitor accepted it.',
-      execute: async () => trick.begin(),
+      execute: async (_, { ctx }) => trick.begin(replyPlayed(ctx.speechHandle)),
     }),
     llm.tool({
       name: 'record_answer',
@@ -80,13 +79,13 @@ function magicianTools(trick: TrickSession) {
       parameters: z.object({
         inSpread: z.boolean().describe('true if the visitor said yes, their card is on screen; false if they said no'),
       }),
-      execute: async ({ inSpread }) => trick.recordAnswer(inSpread),
+      execute: async ({ inSpread }, { ctx }) => trick.recordAnswer(inSpread, replyPlayed(ctx.speechHandle)),
     }),
     llm.tool({
       name: 'repeat_spread',
       description:
         'Show the current spread again. Call it when the visitor asks to see the cards again or did not catch the question.',
-      execute: async () => trick.repeatSpread(),
+      execute: async (_, { ctx }) => trick.repeatSpread(replyPlayed(ctx.speechHandle)),
     }),
     llm.tool({
       name: 'confirm_reveal',
@@ -95,7 +94,14 @@ function magicianTools(trick: TrickSession) {
       parameters: z.object({
         correct: z.boolean().describe('true if the visitor confirmed the revealed card was theirs, false otherwise'),
       }),
-      execute: async ({ correct }) => trick.confirmReveal(correct),
+      execute: async ({ correct }, { ctx }) => trick.confirmReveal(correct, replyPlayed(ctx.speechHandle)),
+    }),
+    llm.tool({
+      name: 'stop_show',
+      description:
+        'End the show. Call it when the visitor wants to stop, or declines the fresh attempt a tool offered. ' +
+        'Then say a short goodbye: the magician leaves once it has been said.',
+      execute: async (_, { ctx }) => trick.stop(replyPlayed(ctx.speechHandle)),
     }),
   ];
 }
@@ -122,7 +128,15 @@ export default defineAgent({
       },
     };
     const reporter = new ApiReporter(env.API_URL, meta.showId, env.AGENT_SECRET, warn);
-    const trick = new TrickSession(meta, stage, reporter, warn);
+    const session = new voice.AgentSession();
+    // The magician's voice, and its way out: the same leave() a visitor leaving goes through, below.
+    const host: HostPort = {
+      async speak(instructions) {
+        await session.generateReply({ instructions }).waitForPlayout();
+      },
+      leave: (reason) => leave(reason),
+    };
+    const trick = new TrickSession(meta, stage, reporter, host, warn);
 
     // A show still running when the job ends is abandoned. abandon() is a no op otherwise.
     ctx.addShutdownCallback(() => trick.abandon().catch((err: unknown) => warn('abandon on shutdown failed', err)));
@@ -144,12 +158,16 @@ export default defineAgent({
       leave('visitor left');
     });
 
+    // Any word from the visitor resets the silence watch.
+    session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
+      if (ev.newState === 'speaking') trick.heard();
+    });
+
     const agent = new voice.Agent({
       instructions: PERSONA,
       tools: magicianTools(trick),
       llm: new openai.realtime.RealtimeModel({ voice: VOICE, apiKey: env.OPENAI_API_KEY }),
     });
-    const session = new voice.AgentSession();
 
     await session.start({ agent, room: ctx.room });
     await ctx.connect();
@@ -163,6 +181,7 @@ export default defineAgent({
     }
     if (leaving) return;
 
+    trick.open();
     session.generateReply({
       instructions:
         'Begin the show. Greet the visitor with your exact opening line, then ask them to think of any card from a normal deck and keep it secret.',
