@@ -34,7 +34,7 @@ A pnpm and Turborepo monorepo, TypeScript everywhere.
 
 - **apps/web** is the stage, in Next.js. It calls `POST /shows`, joins the LiveKit room with the token, plays the magician's voice and animates every spread and the reveal from stage events.
 - **apps/api** is NestJS with Prisma and PostgreSQL. `POST /shows` creates the show, mints a LiveKit token for its room and dispatches the magician. It also serves `GET /shows/:id`, `GET /stats` (shows performed and how often the revealed card was confirmed), `GET /health` and `POST /internal/shows/:id/events` for the magician.
-- **apps/agent** is the magician, on LiveKit Agents for Node.js with the OpenAI Realtime model. Four tools (`begin_trick`, `record_answer`, `repeat_spread`, `confirm_reveal`) drive a `TrickSession` that talks to the engine, publishes stage events on the `stage` topic and reports every answer and the outcome to the api.
+- **apps/agent** is the magician, on LiveKit Agents for Node.js with the OpenAI Realtime model. Five tools (`begin_trick`, `record_answer`, `repeat_spread`, `confirm_reveal`, `stop_show`) drive a `TrickSession` that talks to the engine, publishes stage events on the `stage` topic, reports every answer and the outcome to the api, and ends the show.
 - **packages/trick** is the engine. Pure TypeScript with no I/O, and the only code that builds a spread or names a card.
 - **packages/contracts** holds the zod schemas for the show response, the dispatch metadata, stage events and agent events, shared by all three apps.
 
@@ -46,9 +46,13 @@ A pnpm and Turborepo monorepo, TypeScript everywhere.
 
 **Explicit agent dispatch.** The magician registers with LiveKit under the name `magician`, so it never joins a room on its own. The api dispatches it to the room of one show, with the show id and the seed as metadata. One show, one room, one magician, and the seed never reaches the browser.
 
-**Ports, so the session is tested without LiveKit.** `TrickSession` depends on a stage port and a report port, not on LiveKit. Its tests play whole shows against fakes, including tool calls fired at the same time, a fresh attempt after a failed show, and a stage or api that fails. The api keeps LiveKit behind a gateway too, and its end to end tests swap in a fake.
+**The card is named, then it flips.** The tool that reveals the card only hands the name to the model. The card goes on screen once the speech that names it has finished playing, so the stage never spoils the line.
 
-**A rate limit on `POST /shows`.** Every show spends LiveKit minutes and OpenAI tokens. The api allows 5 new shows per minute per address, so a cloned and hosted copy cannot drain someone's keys. Behind a reverse proxy, `TRUST_PROXY=1` makes the limit see the visitor's address. When the limit hits, the stage says the magician is resting.
+**Every show ends.** A confirmed card, a second failed attempt, a declined fresh attempt or a visitor who asks to stop all end the same way: the stage takes a bow unless the card is on it, the magician says a short goodbye, and once it has played the magician leaves the room. A show also ends after 6 minutes, or after 45 seconds of silence, a "still there?" and 30 more seconds. Every limit sits in `apps/agent/src/limits.ts`. A show still marked started after 10 minutes, because the magician never arrived or crashed, is marked abandoned by the api.
+
+**Ports, so the session is tested without LiveKit.** `TrickSession` depends on a stage port, a report port and a host port for the voice and the room, not on LiveKit. Its tests play whole shows against fakes and fake timers, including tool calls fired at the same time, a fresh attempt after a failed show or a wrong card, the reveal waiting for its line, every way a show ends, and a stage or api that fails. The api keeps LiveKit behind a gateway too, and its end to end tests swap in a fake.
+
+**A rate limit on `POST /shows`, and a cap on every show.** Every show spends LiveKit minutes and OpenAI tokens. The api allows 5 new shows per minute per address, which caps how often shows start, and the magician ends every show after at most 6 minutes, which bounds how long each one runs. Visitor tokens expire after 10 minutes. Behind a reverse proxy, `TRUST_PROXY=1` makes the limit see the visitor's address. When the limit hits, the stage says the magician is resting.
 
 **The api starts without LiveKit.** LiveKit settings are read when a show starts, not at boot. Without them `/health` still answers, and `POST /shows` answers 502 with one log line naming the missing variables and leaves no show row behind. Without `AGENT_SECRET` the events endpoint refuses every call.
 
@@ -88,8 +92,8 @@ The same stack also runs on a local kind cluster with kustomize: `pnpm k8s:up` b
 
 ## Tests
 
-`pnpm test` runs 97 unit tests: 16 for the engine, 8 for the contracts, 9 for the api, 33 for the magician and 31 for the stage.
+`pnpm test` runs 129 unit tests: 20 for the engine, 8 for the contracts, 10 for the api, 55 for the magician and 36 for the stage.
 
-`pnpm --filter api test:e2e` runs 20 end to end tests against the compose PostgreSQL on port 54330, in its own `e2e` schema. They boot the real NestJS app and call it over HTTP, with LiveKit behind a fake gateway (one file runs with no LiveKit settings at all). They cover starting a show and the dispatch, the agent secret, storing events, stats, the health check with the database up and down, the rate limit, and the api without LiveKit.
+`pnpm --filter api test:e2e` runs 24 end to end tests against the compose PostgreSQL on port 54330, in its own `e2e` schema. They boot the real NestJS app and call it over HTTP, with LiveKit behind a fake gateway (one file runs with no LiveKit settings at all). They cover starting a show and the dispatch, the agent secret, storing events, a wrong card and the fresh attempt, stats, abandoning stale shows, the health check with the database up and down, the rate limit, and the api without LiveKit.
 
 GitHub Actions runs typecheck, lint, the unit tests and the build on every push, plus the end to end tests against a PostgreSQL service, a build of each Docker image and a strict kubeconform check of the Kubernetes manifests.
