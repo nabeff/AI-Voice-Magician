@@ -1,5 +1,5 @@
 import type { AgentEvent } from '@magician/contracts';
-import type { ReportPort } from './session';
+import type { ReportPort } from './session.js';
 
 type Log = (msg: string, err?: unknown) => void;
 
