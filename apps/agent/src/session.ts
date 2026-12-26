@@ -1,7 +1,10 @@
 import type { AgentEvent, DispatchMetadata, StageEvent } from '@magician/contracts';
 import {
+  ALL_SPREADS,
+  MAIN_SPREADS,
   type Next,
   type ShowState,
+  type Spread,
   answer,
   cardCode,
   cardName,
@@ -31,11 +34,32 @@ export interface HostPort {
  */
 type Reply = Promise<void>;
 
-const OVER = 'The show is over. Thank the visitor and say goodbye.';
-const NOT_BEGUN = 'The show has not begun yet.';
-const RUNNING = 'The show is already running. Carry on with the current spread.';
-const NOT_REVEALED = 'There is no reveal to confirm yet.';
-const GOODBYE = 'Thank the visitor warmly and say a short goodbye.';
+/**
+ * What a tool tells the model: plain facts as JSON, never a line to read out. The persona says
+ * what each status means and how to answer it in the magician's own words, fresh every time.
+ */
+const fact = (facts: { status: string } & Record<string, string | number | boolean>): string => JSON.stringify(facts);
+
+const OVER = fact({ status: 'show_over' });
+const NOT_BEGUN = fact({ status: 'not_begun' });
+const NOT_REVEALED = fact({ status: 'no_reveal_yet' });
+const CONFIRMED_ALREADY = fact({ status: 'already_confirmed' });
+
+/** The spread now on screen: which one, how many follow it, and whether the cards are being double checked. */
+function spreadFacts(spread: Spread, repeated = false): string {
+  const recovering = spread.kind === 'locate' || spread.kind === 'check';
+  const last = recovering ? ALL_SPREADS : MAIN_SPREADS;
+  return fact({
+    status: 'spread_on_screen',
+    spread: spread.step,
+    spreadsLeftAfterThis: last - spread.step,
+    recovering,
+    ...(repeated ? { repeated: true } : {}),
+  });
+}
+
+/** Instructions for the speeches the show itself asks for, outside any tool call. */
+const GOODBYE = 'Say a short, warm goodbye in your own words.';
 
 /** What the visitor sees on the table, as far as the end of the show cares. */
 type Table = 'empty' | 'spread' | 'reveal' | 'bow';
@@ -83,10 +107,10 @@ export class TrickSession {
     clearTimeout(this.silenceTimer);
     this.silenceTimer = setTimeout(() => {
       void this.host
-        .speak('The visitor has been silent for a while. Ask once, lightly and in character, whether they are still there.')
+        .speak('The visitor has been quiet for a while. Check once, lightly and in your own words, whether they are still there.')
         .catch((err: unknown) => this.log('asking after a silent visitor failed', err));
       this.silenceTimer = setTimeout(
-        () => this.endAbandoned('the visitor went silent', `The visitor has gone quiet. ${GOODBYE}`),
+        () => this.endAbandoned('the visitor went silent', `The visitor has gone quiet for good. ${GOODBYE}`),
         SILENCE_AFTER_ASKING_MS,
       );
     }, SILENCE_MS);
@@ -110,7 +134,7 @@ export class TrickSession {
 
   private async doBegin(reply: Reply): Promise<string> {
     if (this.ending) return OVER;
-    if (this.state?.status === 'asking') return RUNNING;
+    if (this.state?.status === 'asking') return fact({ status: 'already_running', spread: currentSpread(this.state).step });
     // One fresh attempt is allowed, and only after the first one failed.
     if (this.attempt >= 2 || (this.attempt === 1 && !this.failed)) return OVER;
     this.attempt += 1;
@@ -137,14 +161,18 @@ export class TrickSession {
     return this.handle(result.next, reply);
   }
 
-  repeatSpread(reply: Reply): Promise<string> {
-    return this.run(() => this.doRepeatSpread(reply));
+  /** Shows the same spread again. Nothing waits on the reply: no card flips and nobody leaves. */
+  repeatSpread(): Promise<string> {
+    return this.run(() => this.doRepeatSpread());
   }
 
-  private async doRepeatSpread(reply: Reply): Promise<string> {
+  private async doRepeatSpread(): Promise<string> {
     if (this.ending) return OVER;
     if (this.state?.status !== 'asking') return this.state ? OVER : NOT_BEGUN;
-    return this.handle({ type: 'spread', spread: currentSpread(this.state) }, reply);
+    const spread = currentSpread(this.state);
+    const { step, kind, cards } = spread;
+    await this.publish({ type: 'spread', step, kind, cards: cards.map(cardCode) });
+    return spreadFacts(spread, true);
   }
 
   confirmReveal(correct: boolean, reply: Reply): Promise<string> {
@@ -153,21 +181,21 @@ export class TrickSession {
 
   private async doConfirmReveal(correct: boolean, reply: Reply): Promise<string> {
     if (!this.revealed) return this.ending ? OVER : NOT_REVEALED;
-    if (this.confirmed) return 'The reveal was already confirmed.';
+    if (this.confirmed) return CONFIRMED_ALREADY;
     this.confirmed = true;
     this.report({ type: 'confirm', correct });
     if (correct) {
       this.end('the card was confirmed', reply);
-      return `The visitor confirmed it. Take a bow. ${GOODBYE}`;
+      return fact({ status: 'card_confirmed', showOver: true });
     }
     // A wrong card fails the attempt, exactly like the engine giving up.
     this.failed = true;
     await this.publish({ type: 'fail' });
     if (this.attempt >= 2) {
       this.end('the fresh attempt named the wrong card', reply);
-      return `That was not their card. Take it with good humour, there is no further attempt. ${GOODBYE}`;
+      return fact({ status: 'wrong_card', freshAttemptOffered: false, showOver: true });
     }
-    return 'That was not their card. Bow out gracefully, smile about it, and offer one fresh attempt.';
+    return fact({ status: 'wrong_card', freshAttemptOffered: true, showOver: false });
   }
 
   /** The visitor wants to stop, or declined the fresh attempt. */
@@ -179,7 +207,7 @@ export class TrickSession {
     if (this.ending) return OVER;
     void this.reportAbandon();
     this.end('the visitor stopped the show', reply);
-    return `The visitor wants to stop. ${GOODBYE}`;
+    return fact({ status: 'stopped', showOver: true });
   }
 
   /* Leaving */
@@ -250,7 +278,7 @@ export class TrickSession {
     if (next.type === 'spread') {
       const { step, kind, cards } = next.spread;
       await this.publish({ type: 'spread', step, kind, cards: cards.map(cardCode) });
-      return `Spread ${step} is on screen. Ask whether their card is among these cards.`;
+      return spreadFacts(next.spread);
     }
     if (next.type === 'reveal') {
       this.revealed = true;
@@ -258,7 +286,7 @@ export class TrickSession {
       const card = cardCode(next.card);
       this.report({ type: 'reveal', card, corrected: next.corrected });
       this.revealAfter(reply, { type: 'reveal', card, corrected: next.corrected });
-      return `Reveal now, with drama: the card is the ${cardName(next.card)}.`;
+      return fact({ status: 'reveal', card: cardName(next.card) });
     }
     this.failed = true;
     this.outcomeReported = true;
@@ -266,9 +294,9 @@ export class TrickSession {
     this.report({ type: 'fail' });
     if (this.attempt >= 2) {
       this.end('the cards were inconsistent twice', reply);
-      return `The cards are inconsistent again. Bow out gracefully, there is no further attempt. ${GOODBYE}`;
+      return fact({ status: 'cards_inconsistent', freshAttemptOffered: false, showOver: true });
     }
-    return 'The cards are inconsistent. Bow out gracefully and offer one fresh attempt.';
+    return fact({ status: 'cards_inconsistent', freshAttemptOffered: true, showOver: false });
   }
 
   /**

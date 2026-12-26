@@ -19,4 +19,12 @@ describe('voiceOptions', () => {
   it('uses the voice id from the environment when one is set', () => {
     expect(voiceOptions({ ...env, ELEVEN_VOICE_ID: ' abc123 ' }).voiceId).toBe('abc123');
   });
+
+  it('is tuned to perform: loose stability, some style, speaker boost on', () => {
+    const settings = voiceOptions(env).voiceSettings;
+    expect(settings?.stability).toBeGreaterThanOrEqual(0.35);
+    expect(settings?.stability).toBeLessThanOrEqual(0.45);
+    expect(settings?.style).toBeGreaterThan(0);
+    expect(settings?.use_speaker_boost).toBe(true);
+  });
 });

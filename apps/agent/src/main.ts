@@ -112,7 +112,7 @@ function magicianTools(trick: TrickSession) {
       name: 'repeat_spread',
       description:
         'Show the current spread again. Call it when the visitor asks to see the cards again or did not catch the question.',
-      execute: async (_, { ctx }) => trick.repeatSpread(replyPlayed(ctx.speechHandle)),
+      execute: async () => trick.repeatSpread(),
     }),
     llm.tool({
       name: 'confirm_reveal',

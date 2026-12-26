@@ -24,6 +24,11 @@ const PARITY_STEP = DATA_STEPS + 1;
 const LOCATE_FIRST = PARITY_STEP + 1; // steps 8..10
 const CHECK_STEP = LOCATE_FIRST + LOCATE_SETS.length; // step 11
 
+/** Spreads in a show where nothing needs correcting: the six data spreads and the parity spread. */
+export const MAIN_SPREADS = PARITY_STEP;
+/** Spreads in a show that needs the recovery spreads after the main run. */
+export const ALL_SPREADS = CHECK_STEP;
+
 /** Cards (as DECK picks) whose secret value v satisfies the predicate. */
 function cardsWhere(order: number[], pick: (v: number) => boolean): Card[] {
   const out: Card[] = [];

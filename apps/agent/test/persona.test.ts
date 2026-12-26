@@ -30,6 +30,29 @@ describe('PERSONA', () => {
     expect(PERSONA).not.toMatch(/[\u2014\u2013]/);
   });
 
+  it('explains every status a tool can return', () => {
+    for (const status of [
+      'spread_on_screen',
+      'reveal',
+      'cards_inconsistent',
+      'wrong_card',
+      'card_confirmed',
+      'stopped',
+      'show_over',
+      'not_begun',
+      'already_running',
+      'no_reveal_yet',
+      'already_confirmed',
+    ]) {
+      expect(PERSONA).toContain(status);
+    }
+  });
+
+  it('forbids repeating a sentence and asks for the question in fresh words every time', () => {
+    expect(PERSONA).toContain('Never say the same sentence twice in a show.');
+    expect(PERSONA).toContain('ask it in fresh words every time');
+  });
+
   it('names every tool the magician can call', () => {
     for (const tool of ['begin_trick', 'record_answer', 'repeat_spread', 'confirm_reveal', 'stop_show']) {
       expect(PERSONA).toContain(tool);

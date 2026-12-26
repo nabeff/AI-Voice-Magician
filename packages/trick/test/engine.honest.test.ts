@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { DECK, answer, cardCode, currentSpread, startShow } from '../src/index';
+import { ALL_SPREADS, DECK, MAIN_SPREADS, answer, cardCode, currentSpread, startShow } from '../src/index';
 
 const honest = (deckIdx: number, seed: number) => {
   let { state, next } = startShow(seed);
@@ -14,10 +14,12 @@ const honest = (deckIdx: number, seed: number) => {
 
 describe('engine, honest shows', () => {
   test('every card is revealed in exactly 7 spreads, across seeds', () => {
+    expect(MAIN_SPREADS).toBe(7);
+    expect(ALL_SPREADS).toBe(11);
     for (const seed of [1, 2, 99, 123456])
       for (let i = 0; i < 52; i++) {
         const { next, steps } = honest(i, seed);
-        expect(steps).toBe(7);
+        expect(steps).toBe(MAIN_SPREADS);
         expect(next).toEqual({ type: 'reveal', card: DECK[i], corrected: false });
       }
   });

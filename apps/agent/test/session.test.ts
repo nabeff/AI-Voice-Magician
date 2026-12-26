@@ -48,6 +48,10 @@ class FakeHost {
   }
 }
 
+/** What a tool told the model, read back as data. */
+const facts = (text: string): unknown => JSON.parse(text);
+const OVER = { status: 'show_over' };
+
 /** A reply that has already finished playing. */
 const SPOKEN = Promise.resolve();
 
@@ -109,7 +113,7 @@ describe('TrickSession', () => {
   it('begin publishes the first spread and reports nothing yet', async () => {
     const text = await s.begin(SPOKEN);
     expect(stage.events[0]).toMatchObject({ type: 'spread', step: 1, kind: 'main' });
-    expect(text).toContain('Spread 1 is on screen');
+    expect(facts(text)).toEqual({ status: 'spread_on_screen', spread: 1, spreadsLeftAfterThis: 6, recovering: false });
     expect(reporter.events).toEqual([]);
   });
 
@@ -119,14 +123,14 @@ describe('TrickSession', () => {
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card: cardCode(DECK[10]!), corrected: false });
     expect(reporter.events.filter((e) => e.type === 'answer')).toHaveLength(7);
     expect(reporter.events.at(-1)).toEqual({ type: 'reveal', card: cardCode(DECK[10]!), corrected: false });
-    expect(text).toContain(cardName(DECK[10]!));
+    expect(facts(text)).toEqual({ status: 'reveal', card: cardName(DECK[10]!) });
   });
 
   it('repeatSpread republishes the same spread without moving the engine', async () => {
     await s.begin(SPOKEN);
     await s.recordAnswer(true, SPOKEN);
     const before = stage.events.at(-1);
-    await s.repeatSpread(SPOKEN);
+    await s.repeatSpread();
     expect(stage.events.at(-1)).toEqual(before);
     expect(reporter.events).toHaveLength(1);
   });
@@ -134,7 +138,7 @@ describe('TrickSession', () => {
   it('a reporter that rejects never breaks the show', async () => {
     const s2 = new TrickSession(meta, stage, { report: () => Promise.reject(new Error('down')) }, host, log);
     await s2.begin(SPOKEN);
-    await expect(s2.recordAnswer(true, SPOKEN)).resolves.toContain('Spread 2');
+    expect(facts(await s2.recordAnswer(true, SPOKEN))).toMatchObject({ status: 'spread_on_screen', spread: 2 });
     expect(logs.length).toBeGreaterThan(0);
   });
 
@@ -181,7 +185,7 @@ describe('TrickSession', () => {
 
   it('a stage that rejects is logged and the instruction text is still returned', async () => {
     const s2 = new TrickSession(meta, { publish: () => Promise.reject(new Error('down')) }, reporter, host, log);
-    await expect(s2.begin(SPOKEN)).resolves.toContain('Spread 1');
+    expect(facts(await s2.begin(SPOKEN))).toMatchObject({ status: 'spread_on_screen', spread: 1 });
     expect(logs).toHaveLength(1);
   });
 
@@ -203,13 +207,13 @@ describe('TrickSession', () => {
     await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
     const count = reporter.events.length;
-    await expect(s.recordAnswer(true, SPOKEN)).resolves.toContain('over');
+    expect(facts(await s.recordAnswer(true, SPOKEN))).toEqual(OVER);
     expect(reporter.events).toHaveLength(count);
   });
 
   it('confirmReveal reports only after a reveal', async () => {
     await s.begin(SPOKEN);
-    await expect(s.confirmReveal(true, SPOKEN)).resolves.toContain('no reveal');
+    expect(facts(await s.confirmReveal(true, SPOKEN))).toEqual({ status: 'no_reveal_yet' });
     expect(reporter.events).toEqual([]);
     await playHonest(s, stage, cardCode(DECK[3]!));
     await s.confirmReveal(true, SPOKEN);
@@ -219,21 +223,21 @@ describe('TrickSession', () => {
   it('begin while a show is running does not restart it', async () => {
     await s.begin(SPOKEN);
     const text = await s.begin(SPOKEN);
-    expect(text).toContain('already running');
+    expect(facts(text)).toEqual({ status: 'already_running', spread: 1 });
     expect(stage.events).toHaveLength(1);
   });
 
   it('a fresh attempt after a fail starts a new show and reveals the right card', async () => {
     await s.begin(SPOKEN);
     const text = await playIncoherent(s, stage);
-    expect(text).toContain('fresh attempt');
+    expect(facts(text)).toEqual({ status: 'cards_inconsistent', freshAttemptOffered: true, showOver: false });
     expect(stage.events.at(-1)).toEqual({ type: 'fail' });
     expect(reporter.events.at(-1)).toEqual({ type: 'fail' });
-    await expect(s.begin(SPOKEN)).resolves.toContain('Spread 1 is on screen');
+    expect(facts(await s.begin(SPOKEN))).toMatchObject({ status: 'spread_on_screen', spread: 1 });
     const card = cardCode(DECK[20]!);
     const reveal = await playHonest(s, stage, card);
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
-    expect(reveal).toContain(cardName(DECK[20]!));
+    expect(facts(reveal)).toEqual({ status: 'reveal', card: cardName(DECK[20]!) });
   });
 
   it('a third begin is refused after a second fail', async () => {
@@ -242,14 +246,14 @@ describe('TrickSession', () => {
     await s.begin(SPOKEN);
     await playIncoherent(s, stage);
     const published = stage.events.length;
-    await expect(s.begin(SPOKEN)).resolves.toContain('over');
+    expect(facts(await s.begin(SPOKEN))).toEqual(OVER);
     expect(stage.events).toHaveLength(published);
   });
 
   it('begin after a reveal is refused', async () => {
     await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
-    await expect(s.begin(SPOKEN)).resolves.toContain('over');
+    expect(facts(await s.begin(SPOKEN))).toEqual(OVER);
   });
 
   it('two recordAnswer calls fired together are two answers to steps 1 then 2', async () => {
@@ -282,7 +286,7 @@ describe('TrickSession', () => {
     await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
     await s.confirmReveal(true, SPOKEN);
-    await expect(s.confirmReveal(true, SPOKEN)).resolves.toContain('already');
+    expect(facts(await s.confirmReveal(true, SPOKEN))).toEqual({ status: 'already_confirmed' });
     expect(reporter.events.filter((e) => e.type === 'confirm')).toHaveLength(1);
   });
 
@@ -290,7 +294,7 @@ describe('TrickSession', () => {
     const card = cardCode(DECK[5]!);
     const naming = speech();
     const text = await s.recordAnswer(await upToReveal(card), naming.promise);
-    expect(text).toContain(cardName(DECK[5]!));
+    expect(facts(text)).toEqual({ status: 'reveal', card: cardName(DECK[5]!) });
     expect(reporter.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
     await settle();
     expect(stage.events.at(-1)?.type).toBe('spread');
@@ -313,7 +317,7 @@ describe('TrickSession', () => {
     await playHonest(s, stage, cardCode(DECK[3]!));
     const goodbye = speech();
     const text = await s.confirmReveal(true, goodbye.promise);
-    expect(text).toContain('goodbye');
+    expect(facts(text)).toEqual({ status: 'card_confirmed', showOver: true });
     await settle();
     expect(host.left).toEqual([]);
     goodbye.end();
@@ -329,7 +333,7 @@ describe('TrickSession', () => {
     await s.begin(SPOKEN);
     const goodbye = speech();
     const text = await playIncoherent(s, stage, goodbye.promise);
-    expect(text).toContain('no further attempt');
+    expect(facts(text)).toEqual({ status: 'cards_inconsistent', freshAttemptOffered: false, showOver: true });
     expect(stage.events.at(-1)).toEqual({ type: 'fail' });
     await settle();
     expect(host.left).toEqual([]);
@@ -344,7 +348,7 @@ describe('TrickSession', () => {
     await playIncoherent(s, stage);
     const goodbye = speech();
     const text = await s.stop(goodbye.promise);
-    expect(text).toContain('goodbye');
+    expect(facts(text)).toEqual({ status: 'stopped', showOver: true });
     await settle();
     expect(stage.events.at(-1)?.type === 'fail' || stage.events.at(-1)?.type === 'bow').toBe(true);
     goodbye.end();
@@ -358,7 +362,7 @@ describe('TrickSession', () => {
     await s.recordAnswer(true, SPOKEN);
     const goodbye = speech();
     const text = await s.stop(goodbye.promise);
-    expect(text).toContain('goodbye');
+    expect(facts(text)).toEqual({ status: 'stopped', showOver: true });
     await settle();
     expect(reporter.events.at(-1)).toEqual({ type: 'abandon' });
     expect(stage.events.at(-1)).toEqual({ type: 'bow' });
@@ -381,14 +385,14 @@ describe('TrickSession', () => {
     await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
     const text = await s.confirmReveal(false, SPOKEN);
-    expect(text).toContain('fresh attempt');
+    expect(facts(text)).toEqual({ status: 'wrong_card', freshAttemptOffered: true, showOver: false });
     expect(reporter.events.at(-1)).toEqual({ type: 'confirm', correct: false });
     expect(stage.events.at(-1)).toEqual({ type: 'fail' });
     await settle();
     expect(host.left).toEqual([]);
-    await expect(s.begin(SPOKEN)).resolves.toContain('Spread 1 is on screen');
+    expect(facts(await s.begin(SPOKEN))).toMatchObject({ status: 'spread_on_screen', spread: 1 });
     const card = cardCode(DECK[30]!);
-    await expect(playHonest(s, stage, card)).resolves.toContain(cardName(DECK[30]!));
+    expect(facts(await playHonest(s, stage, card))).toEqual({ status: 'reveal', card: cardName(DECK[30]!) });
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
   });
 
@@ -398,11 +402,11 @@ describe('TrickSession', () => {
     await s.begin(SPOKEN);
     await playHonest(s, stage, cardCode(DECK[3]!));
     const text = await s.confirmReveal(false, SPOKEN);
-    expect(text).toContain('no further attempt');
+    expect(facts(text)).toEqual({ status: 'wrong_card', freshAttemptOffered: false, showOver: true });
     expect(stage.events.at(-1)).toEqual({ type: 'fail' });
     await settle();
     expect(host.left).toHaveLength(1);
-    await expect(s.begin(SPOKEN)).resolves.toContain('over');
+    expect(facts(await s.begin(SPOKEN))).toEqual(OVER);
   });
 
   it('every tool says the show is over once it has ended', async () => {
@@ -410,8 +414,8 @@ describe('TrickSession', () => {
     await s.stop(SPOKEN);
     await settle();
     const published = stage.events.length;
-    for (const text of [await s.begin(SPOKEN), await s.recordAnswer(true, SPOKEN), await s.repeatSpread(SPOKEN), await s.stop(SPOKEN)]) {
-      expect(text).toContain('over');
+    for (const text of [await s.begin(SPOKEN), await s.recordAnswer(true, SPOKEN), await s.repeatSpread(), await s.stop(SPOKEN)]) {
+      expect(facts(text)).toEqual(OVER);
     }
     expect(stage.events).toHaveLength(published);
     expect(host.left).toHaveLength(1);
@@ -435,6 +439,70 @@ describe('TrickSession', () => {
     await s.begin(SPOKEN);
     await s.abandon();
     expect(reporter.events.at(-1)).toEqual({ type: 'abandon' });
+  });
+
+  describe('what the tools tell the model', () => {
+    const NAMES = new Set(DECK.map(cardName));
+    /** True for a status word or a card name: data, never a line the model could read out. */
+    const isFact = (value: unknown): boolean =>
+      typeof value !== 'string' || /^[a-z_]+$/.test(value) || NAMES.has(value);
+
+    it('every tool result is plain facts, never a ready to read sentence', async () => {
+      const results: string[] = [];
+      const keep = async (p: Promise<string>) => {
+        results.push(await p);
+      };
+      // Every answer a tool can give: spreads, refusals, a fail, a fresh attempt, a wrong card,
+      // a reveal, a confirm, a stop and a show that is over.
+      await keep(s.confirmReveal(true, SPOKEN));
+      await keep(s.recordAnswer(true, SPOKEN));
+      await keep(s.begin(SPOKEN));
+      await keep(s.begin(SPOKEN));
+      await keep(s.repeatSpread());
+      while (stage.events.at(-1)?.type === 'spread') await keep(s.recordAnswer(true, SPOKEN));
+      await keep(s.begin(SPOKEN));
+      const card = cardCode(DECK[7]!);
+      while (stage.events.at(-1)?.type === 'spread') {
+        const last = stage.events.at(-1);
+        await keep(s.recordAnswer(last?.type === 'spread' && last.cards.includes(card), SPOKEN));
+      }
+      await keep(s.confirmReveal(false, SPOKEN));
+      await keep(s.confirmReveal(true, SPOKEN));
+      await keep(s.begin(SPOKEN));
+      await keep(s.stop(SPOKEN));
+      expect(results.length).toBeGreaterThan(15);
+      for (const text of results) {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        expect(typeof parsed.status).toBe('string');
+        for (const value of Object.values(parsed)) expect(isFact(value), `${text} reads like a line`).toBe(true);
+        expect(text).not.toMatch(/\b(Ask|Say|Thank|Reveal|Bow|Take|Carry)\b/);
+      }
+    });
+
+    it('a spread result says which spread is up and how many follow, in the main run and in recovery', async () => {
+      await s.begin(SPOKEN);
+      const seen: unknown[] = [];
+      for (let i = 0; i < 6; i++) seen.push(facts(await s.recordAnswer(true, SPOKEN)));
+      expect(seen.at(-1)).toEqual({ status: 'spread_on_screen', spread: 7, spreadsLeftAfterThis: 0, recovering: false });
+      // Yes to all seven spreads breaks the parity, so recovery spreads follow.
+      expect(facts(await s.recordAnswer(true, SPOKEN))).toEqual({
+        status: 'spread_on_screen',
+        spread: 8,
+        spreadsLeftAfterThis: 3,
+        recovering: true,
+      });
+    });
+
+    it('repeating the spread says the same spread is up again', async () => {
+      await s.begin(SPOKEN);
+      expect(facts(await s.repeatSpread())).toEqual({
+        status: 'spread_on_screen',
+        spread: 1,
+        spreadsLeftAfterThis: 6,
+        recovering: false,
+        repeated: true,
+      });
+    });
   });
 
   describe('time limits', () => {

@@ -3,11 +3,12 @@ import * as elevenlabs from '@livekit/agents-plugin-elevenlabs';
 import * as openai from '@livekit/agents-plugin-openai';
 
 /**
- * Sawyer, an ElevenLabs Infinity voice: a deep, warm male storyteller with a late night stage
- * manner. It is ElevenLabs' own replacement for Brian, one of the Default voices retired at
- * the end of 2026. Set ELEVEN_VOICE_ID to use any other voice your ElevenLabs account can use.
+ * Brian, an ElevenLabs premade (Default) voice: a deep, warm, resonant American man.
+ * ElevenLabs retires its Default voices on 31 December 2026 and only offers them to accounts
+ * made before March 2026. Its successor is Sawyer (8dEUmyPMdDdK91vboYih), a Voice Library voice
+ * that needs a paid plan for API use. Set ELEVEN_VOICE_ID to any voice your account can use.
  */
-export const DEFAULT_VOICE_ID = '8dEUmyPMdDdK91vboYih';
+export const DEFAULT_VOICE_ID = 'nPczCjzI2devNBz1zQrb';
 
 /** ElevenLabs' lowest latency streaming model. */
 export const VOICE_MODEL = 'eleven_flash_v2_5';
@@ -23,6 +24,9 @@ export function voiceOptions(env: VoiceEnv): elevenlabs.TTSOptions {
     apiKey: env.ELEVEN_API_KEY,
     voiceId: env.ELEVEN_VOICE_ID?.trim() || DEFAULT_VOICE_ID,
     model: VOICE_MODEL,
+    // Tuned to perform rather than to read: looser stability lets the delivery rise and fall,
+    // a touch of style adds character, speaker boost keeps the voice close and present.
+    voiceSettings: { stability: 0.4, similarity_boost: 0.8, style: 0.3, use_speaker_boost: true, speed: 1 },
   };
 }
 
