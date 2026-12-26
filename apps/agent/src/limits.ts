@@ -18,3 +18,9 @@ export const SILENCE_AFTER_ASKING_MS = 30_000;
  * so a speech that never ends cannot hold the card back or keep the room open.
  */
 export const SPEECH_MAX_MS = 20_000;
+
+/**
+ * How long an answer waits for the transcript of words the visitor is still saying. The model
+ * often calls its tool a moment before the transcript of the same words arrives.
+ */
+export const TRANSCRIPT_WAIT_MS = 1_500;

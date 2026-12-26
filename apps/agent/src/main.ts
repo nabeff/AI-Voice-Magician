@@ -21,6 +21,7 @@ import { REALTIME_OPTIONS } from './realtime.js';
 import { replyPlayed } from './reply.js';
 import { type HostPort, type StagePort, TrickSession } from './session.js';
 import { withTimeout } from './timeout.js';
+import { VisitorWords } from './visitor-words.js';
 import { magicianVoice, voiceEnv } from './voice.js';
 
 const REQUIRED_ENV = [
@@ -105,7 +106,8 @@ function magicianTools(trick: TrickSession, heard: (fields: object, msg: string)
       description:
         'Record what the visitor said about the cards on screen right now. Call it only after the visitor, in their own ' +
         'words, clearly said yes or no to whether their card is among these cards. Never call it on your own words, on a ' +
-        'guess, on silence, on an earlier answer or on anything unclear: ask again instead. Once per spread.',
+        'guess, on silence, on an earlier answer or on anything unclear: ask again instead. Once per spread. The answer is ' +
+        'checked against the visitor\'s own latest words, and is not recorded unless they hold a clear yes or no.',
       parameters: z.object({
         spread: z.number().int().positive().describe('the number of the spread on screen that the visitor answered about'),
         inSpread: z.boolean().describe('true if the visitor said yes, their card is on screen; false if they said no'),
@@ -179,7 +181,9 @@ export default defineAgent({
       },
       leave: (reason) => leave(reason),
     };
-    const trick = new TrickSession(meta, stage, reporter, host, warn);
+    // What the visitor actually said: an answer is recorded only on a clear yes or no in their own words.
+    const words = new VisitorWords();
+    const trick = new TrickSession(meta, stage, reporter, host, warn, words);
 
     // A show still running when the job ends is abandoned. abandon() is a no op otherwise.
     ctx.addShutdownCallback(() => trick.abandon().catch((err: unknown) => warn('abandon on shutdown failed', err)));
@@ -203,7 +207,9 @@ export default defineAgent({
 
     // What the visitor said, as transcribed, so a wrong answer can be traced to what was heard.
     session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (ev) => {
-      if (ev.isFinal) logger.info({ showId: meta.showId, transcript: ev.transcript }, `visitor said: ${ev.transcript}`);
+      if (!ev.isFinal) return;
+      words.said(ev.transcript);
+      logger.info({ showId: meta.showId, transcript: ev.transcript }, `visitor said: ${ev.transcript}`);
     });
 
     // What the magician said, next to what the visitor said, so a show can be read back in order.
@@ -218,7 +224,9 @@ export default defineAgent({
 
     // Any word from the visitor resets the silence watch.
     session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
-      if (ev.newState === 'speaking') trick.heard();
+      if (ev.newState !== 'speaking') return;
+      words.started();
+      trick.heard();
     });
 
     const agent = new voice.Agent({

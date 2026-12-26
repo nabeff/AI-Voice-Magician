@@ -11,8 +11,9 @@ import {
   currentSpread,
   startShow,
 } from '@magician/trick';
-import { MAX_SHOW_MS, SILENCE_AFTER_ASKING_MS, SILENCE_MS, SPEECH_MAX_MS } from './limits.js';
+import { MAX_SHOW_MS, SILENCE_AFTER_ASKING_MS, SILENCE_MS, SPEECH_MAX_MS, TRANSCRIPT_WAIT_MS } from './limits.js';
 import { withTimeout } from './timeout.js';
+import type { VisitorWords } from './visitor-words.js';
 
 export interface StagePort {
   publish(event: StageEvent): Promise<void>;
@@ -86,6 +87,8 @@ export class TrickSession {
     private readonly reporter: ReportPort,
     private readonly host: HostPort,
     private readonly log: (msg: string, err?: unknown) => void,
+    /** What the visitor said, as transcribed. When given, an answer must match the visitor's own words. */
+    private readonly words?: VisitorWords,
   ) {}
 
   /* The clock */
@@ -162,6 +165,19 @@ export class TrickSession {
     const spread = currentSpread(this.state);
     if (about !== undefined && about !== spread.step) {
       return fact({ status: 'answer_not_recorded', spreadOnScreen: spread.step });
+    }
+    if (this.words) {
+      // Only the visitor's own latest words count, and they must hold a clear English yes or no.
+      const heard = await this.words.latest(TRANSCRIPT_WAIT_MS);
+      if (this.ending || this.state.status !== 'asking') return OVER;
+      if (heard.answer !== inSpread) {
+        return fact({
+          status: 'answer_not_recorded',
+          reason: heard.answer === null ? 'no_clear_yes_or_no' : 'not_what_they_said',
+          spreadOnScreen: spread.step,
+          ...(heard.text === undefined ? {} : { visitorSaid: heard.text.slice(0, 80) }),
+        });
+      }
     }
     const result = answer(this.state, inSpread);
     this.state = result.state;
@@ -288,6 +304,7 @@ export class TrickSession {
   private async handle(next: Next, reply: Reply): Promise<string> {
     if (next.type === 'spread') {
       const { step, kind, cards } = next.spread;
+      this.words?.newCards();
       await this.publish({ type: 'spread', step, kind, cards: cards.map(cardCode) });
       return spreadFacts(next.spread);
     }

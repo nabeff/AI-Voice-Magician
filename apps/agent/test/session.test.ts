@@ -3,6 +3,7 @@ import type { AgentEvent, StageEvent } from '@magician/contracts';
 import { DECK, cardCode, cardName } from '@magician/trick';
 import { MAX_SHOW_MS, SILENCE_AFTER_ASKING_MS, SILENCE_MS, SPEECH_MAX_MS } from '../src/limits';
 import { TrickSession } from '../src/session';
+import { VisitorWords } from '../src/visitor-words';
 
 const meta = { showId: 'show-1', seed: 1 };
 
@@ -610,3 +611,72 @@ describe('TrickSession', () => {
     });
   });
 });
+
+describe('answers come from what the visitor said', () => {
+  let words: VisitorWords;
+  let heard: TrickSession;
+  beforeEach(async () => {
+    words = new VisitorWords();
+    heard = new TrickSession(meta, stage, reporter, host, log, words);
+    await heard.begin(SPOKEN);
+  });
+
+  it('records a clear yes or no the visitor said about the cards on the table', async () => {
+    words.started();
+    words.said('Yes.');
+    expect(facts(await heard.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'spread_on_screen', spread: 2 });
+    words.started();
+    words.said('Nope.');
+    expect(facts(await heard.recordAnswer(false, SPOKEN, 2))).toMatchObject({ status: 'spread_on_screen', spread: 3 });
+  });
+
+  it.each(['好', 'Ja saicīt.', 'jas.', 'Não.', 'Chak', 'I am from Spain.'])('records nothing on %j', async (text) => {
+    words.started();
+    words.said(text);
+    expect(facts(await heard.recordAnswer(false, SPOKEN, 1))).toEqual({
+      status: 'answer_not_recorded',
+      reason: 'no_clear_yes_or_no',
+      spreadOnScreen: 1,
+      visitorSaid: text,
+    });
+    expect(reporter.events.filter((e) => e.type === 'answer')).toEqual([]);
+    expect(stage.events.filter((e) => e.type === 'heard')).toEqual([]);
+  });
+
+  it('records nothing when the answer is not what the visitor said', async () => {
+    words.started();
+    words.said('No.');
+    expect(facts(await heard.recordAnswer(true, SPOKEN, 1))).toMatchObject({
+      status: 'answer_not_recorded',
+      reason: 'not_what_they_said',
+    });
+  });
+
+  it('records nothing when the visitor has said nothing since these cards went on the table', async () => {
+    words.started();
+    words.said('Yes.');
+    await heard.recordAnswer(true, SPOKEN, 1);
+    expect(facts(await heard.recordAnswer(true, SPOKEN, 2))).toEqual({
+      status: 'answer_not_recorded',
+      reason: 'no_clear_yes_or_no',
+      spreadOnScreen: 2,
+    });
+  });
+
+  it('waits for the transcript of an answer that lands just after the tool call', async () => {
+    words.started();
+    const result = heard.recordAnswer(true, SPOKEN, 1);
+    await vi.advanceTimersByTimeAsync(181);
+    words.said('Yes?');
+    expect(facts(await result)).toMatchObject({ status: 'spread_on_screen', spread: 2 });
+  });
+
+  it('judges a garbled answer by the latest words, even after an earlier clear one', async () => {
+    words.started();
+    words.said('Yes.');
+    words.started();
+    words.said('Ja saicīt.');
+    expect(facts(await heard.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'answer_not_recorded' });
+  });
+});
+
