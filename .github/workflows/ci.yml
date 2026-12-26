@@ -84,3 +84,31 @@ jobs:
           tags: magician-${{ matrix.app }}:ci
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+  kubernetes:
+    name: Kubernetes manifests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # Explicit bash turns on pipefail, so a failed kustomize build fails the step.
+        shell: bash
+    env:
+      KUSTOMIZE_VERSION: v5.8.0
+      KUBECONFORM_VERSION: v0.8.0
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install kustomize and kubeconform
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/bin" kustomize
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/bin" kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Validate the local overlay
+        run: |
+          kustomize version
+          kubeconform -v
+          kustomize build deploy/k8s/overlays/local | kubeconform -strict -summary
+      - name: Validate the secret example
+        run: kubeconform -strict -summary deploy/k8s/base/secret.example.yaml

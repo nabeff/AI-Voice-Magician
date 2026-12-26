@@ -11,3 +11,5 @@
 .superpowers
 docker-compose.yml
 **/Dockerfile
+deploy
+scripts

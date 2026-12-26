@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: magician
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: magician
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - postgres.yaml
+  - api.yaml
+  - agent.yaml
+  - web.yaml
+# secret.example.yaml is documentation only and is never applied: the real magician-env
+# Secret is created from .env with kubectl, see ../README.md.

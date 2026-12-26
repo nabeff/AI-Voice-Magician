@@ -1,0 +1,42 @@
+# Local overlay for a kind cluster: images built on this machine and loaded with
+# kind load docker-image, local only database credentials, and the agent scaled to 0
+# until LiveKit and OpenAI keys are in the magician-env Secret.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Set here too, so the generated Secret lands in the same namespace and its name is rewritten in the base.
+namespace: magician
+resources:
+  - ../../base
+images:
+  - name: magician-api
+    newTag: local
+  - name: magician-agent
+    newTag: local
+  - name: magician-web
+    newTag: local
+replicas:
+  - name: agent
+    count: 0
+secretGenerator:
+  # Throwaway credentials for the in cluster database. Never real keys.
+  - name: postgres-credentials
+    literals:
+      - POSTGRES_USER=magician
+      - POSTGRES_PASSWORD=magician
+      - POSTGRES_DB=magician
+      - DATABASE_URL=postgresql://magician:magician@postgres:5432/magician
+patches:
+  # The images exist only inside the kind node, so never try to pull them.
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target:
+      kind: Deployment
+      name: api
+    patch: |-
+      - op: add
+        path: /spec/template/spec/initContainers/1/imagePullPolicy
+        value: IfNotPresent

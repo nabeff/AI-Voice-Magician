@@ -6,7 +6,9 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
-    "lint": "turbo run lint"
+    "lint": "turbo run lint",
+    "k8s:up": "bash scripts/k8s-up.sh",
+    "k8s:down": "bash scripts/k8s-down.sh"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

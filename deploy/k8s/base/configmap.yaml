@@ -1,0 +1,9 @@
+# Settings that are not secret. Values here win over the same keys in the magician-env Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: magician-config
+data:
+  PORT: "4000"
+  API_URL: http://api:4000
+  WEB_ORIGIN: http://localhost:3000
