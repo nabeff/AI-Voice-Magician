@@ -20,7 +20,7 @@ import { OPENING, PERSONA } from './persona.js';
 import { replyPlayed } from './reply.js';
 import { type HostPort, type StagePort, TrickSession } from './session.js';
 import { withTimeout } from './timeout.js';
-import { magicianVoice } from './voice.js';
+import { magicianVoice, voiceEnv } from './voice.js';
 
 const REQUIRED_ENV = [
   'LIVEKIT_URL',
@@ -155,7 +155,7 @@ export default defineAgent({
     const warn = (msg: string, err?: unknown) => logger.warn({ err, showId: meta.showId }, msg);
 
     // The voice's connection opens now, while the room connects.
-    const { voice: tts, warm } = magicianVoice(env);
+    const { voice: tts, warm } = magicianVoice(voiceEnv(process.env));
     void warm().catch((err: unknown) => warn('opening the voice connection early failed', err));
 
     const encoder = new TextEncoder();

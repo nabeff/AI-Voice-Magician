@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_VOICE_ID, VOICE_MODEL, voiceOptions } from '../src/voice';
+import { DEFAULT_VOICE_ID, VOICE_MODEL, voiceEnv, voiceOptions } from '../src/voice';
 
 const env = { ELEVEN_API_KEY: 'eleven-key' };
 
@@ -26,5 +26,13 @@ describe('voiceOptions', () => {
     expect(settings?.stability).toBeLessThanOrEqual(0.45);
     expect(settings?.style).toBeGreaterThan(0);
     expect(settings?.use_speaker_boost).toBe(true);
+  });
+});
+
+describe('voiceEnv', () => {
+  it('carries the optional voice id from the environment, not only the required keys', () => {
+    const picked = voiceEnv({ ELEVEN_API_KEY: 'k', OPENAI_API_KEY: 'o', ELEVEN_VOICE_ID: 'roman', OTHER: 'x' });
+    expect(picked).toEqual({ ELEVEN_API_KEY: 'k', OPENAI_API_KEY: 'o', ELEVEN_VOICE_ID: 'roman' });
+    expect(voiceOptions(picked).voiceId).toBe('roman');
   });
 });

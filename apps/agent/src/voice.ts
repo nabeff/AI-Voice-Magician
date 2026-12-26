@@ -18,6 +18,18 @@ export interface VoiceEnv {
   ELEVEN_VOICE_ID?: string;
 }
 
+type MagicianVoiceEnv = VoiceEnv & { OPENAI_API_KEY: string };
+
+/**
+ * The variables the voice reads, optional ones included. The required ones are checked at
+ * startup; ELEVEN_VOICE_ID is optional, so it has to be picked up here.
+ */
+export function voiceEnv(source: Record<string, string | undefined>): MagicianVoiceEnv {
+  const env: MagicianVoiceEnv = { ELEVEN_API_KEY: source.ELEVEN_API_KEY ?? '', OPENAI_API_KEY: source.OPENAI_API_KEY ?? '' };
+  if (source.ELEVEN_VOICE_ID !== undefined) env.ELEVEN_VOICE_ID = source.ELEVEN_VOICE_ID;
+  return env;
+}
+
 /** The ElevenLabs settings for the magician's voice. */
 export function voiceOptions(env: VoiceEnv): elevenlabs.TTSOptions {
   return {
@@ -35,7 +47,7 @@ export function voiceOptions(env: VoiceEnv): elevenlabs.TTSOptions {
  * (a key without access to the voice, or an outage), so the show is never silent.
  * warm() opens the ElevenLabs connection ahead of the first line.
  */
-export function magicianVoice(env: VoiceEnv & { OPENAI_API_KEY: string }): { voice: tts.TTS; warm(): Promise<void> } {
+export function magicianVoice(env: MagicianVoiceEnv): { voice: tts.TTS; warm(): Promise<void> } {
   const eleven = new elevenlabs.TTS(voiceOptions(env));
   const backup = new openai.TTS({
     apiKey: env.OPENAI_API_KEY,
