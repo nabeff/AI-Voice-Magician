@@ -40,9 +40,11 @@ A pnpm and Turborepo monorepo, TypeScript everywhere.
 
 ## Design decisions
 
-**The engine decides, the model performs.** The model never sees the deck. Its tools return facts as JSON, never lines to read out, such as `{"status":"spread_on_screen","spread":3,"spreadsLeftAfterThis":4,"recovering":false}`, and only at the reveal the name of the card. Because the question is always "is your card here?", the persona asks it in fresh words every time and an answer still means the same thing. The persona never explains the method and never names a card a tool did not return.
+**The engine decides, the model performs.** The model never sees the deck. Its tools return facts as JSON, never lines to read out, such as `{"status":"spread_on_screen","spread":3,"spreadsLeftAfterThis":4,"recovering":false}`, and only at the reveal the name of the card. An answer names the spread it is about, and an answer about a spread no longer on screen comes back as `answer_not_recorded`. Because the question is always "is your card here?", the persona asks it in fresh words every time and an answer still means the same thing. The persona never explains the method and never names a card a tool did not return.
 
 **Finding one wrong answer.** Visitors slip, and speech gets misheard. A trick that names the wrong card after one slip is a bad trick, so the engine adds a parity spread and, only when it is needed, three locate spreads and a check spread. Exhaustive tests run every card through an honest show, through a slip at each of the first seven spreads, and through every slip in the first seven combined with a slip during recovery.
+
+**The visitor sees what was heard.** A misheard yes or no is the one mistake the engine cannot see, so every recorded answer goes to the stage as a `heard` event and a Yes or No chip sits on the spread for a beat before it gathers. The agent logs each `record_answer` with its spread and value, and each final transcript of the visitor. Because the engine is pure, `pnpm replay-show <seed> <card> --answers yynyynn` replays a show from its seed: it prints the honest answer for every spread and the cards closest to the recorded answers, so a wrong reveal can be traced to the answer that went wrong.
 
 **Explicit agent dispatch.** The magician registers with LiveKit under the name `magician`, so it never joins a room on its own. The api dispatches it to the room of one show, with the show id and the seed as metadata. One show, one room, one magician, and the seed never reaches the browser.
 
@@ -66,7 +68,7 @@ You need Docker, a LiveKit Cloud project, an OpenAI API key and an ElevenLabs AP
 cp .env.example .env
 ```
 
-Fill in `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY`, `ELEVEN_API_KEY` and `AGENT_SECRET` (any long random string, for example from `openssl rand -hex 32`). `ELEVEN_VOICE_ID` is optional: any ElevenLabs voice your account can use, including a Voice Library voice you added. Without it the magician speaks with Brian, a premade deep American voice. Then:
+Fill in `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY`, `ELEVEN_API_KEY` and `AGENT_SECRET` (any long random string, for example from `openssl rand -hex 32`). `ELEVEN_VOICE_ID` is optional: any ElevenLabs voice your account can use, including a Voice Library voice you added. Without it the magician speaks with Brian, a premade deep American voice. `ELEVEN_MODEL` is optional too and defaults to `eleven_flash_v2_5`, the fastest model. Then:
 
 ```sh
 docker compose up --build
@@ -94,7 +96,7 @@ The same stack also runs on a local kind cluster with kustomize: `pnpm k8s:up` b
 
 ## Tests
 
-`pnpm test` runs 146 unit tests: 20 for the engine, 8 for the contracts, 10 for the api, 69 for the magician and 39 for the stage.
+`pnpm test` runs 163 unit tests: 22 for the engine, 8 for the contracts, 10 for the api, 76 for the magician and 47 for the stage.
 
 `pnpm --filter api test:e2e` runs 24 end to end tests against the compose PostgreSQL on port 54330, in its own `e2e` schema. They boot the real NestJS app and call it over HTTP, with LiveKit behind a fake gateway (one file runs with no LiveKit settings at all). They cover starting a show and the dispatch, the agent secret, storing events, a wrong card and the fresh attempt, stats, abandoning stale shows, the health check with the database up and down, the rate limit, and the api without LiveKit.
 
