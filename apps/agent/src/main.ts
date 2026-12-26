@@ -17,6 +17,7 @@ import { ApiReporter } from './api-client.js';
 import { VISITOR_WAIT_MS } from './limits.js';
 import { measureFirstAudio } from './first-audio.js';
 import { OPENING, PERSONA } from './persona.js';
+import { REALTIME_OPTIONS } from './realtime.js';
 import { replyPlayed } from './reply.js';
 import { type HostPort, type StagePort, TrickSession } from './session.js';
 import { withTimeout } from './timeout.js';
@@ -205,6 +206,16 @@ export default defineAgent({
       if (ev.isFinal) logger.info({ showId: meta.showId, transcript: ev.transcript }, `visitor said: ${ev.transcript}`);
     });
 
+    // What the magician said, next to what the visitor said, so a show can be read back in order.
+    session.on(voice.AgentSessionEventTypes.ConversationItemAdded, (ev) => {
+      const item = ev.item;
+      if (item.type !== 'message' || item.role !== 'assistant') return;
+      const text = item.textContent?.trim();
+      if (!text) return;
+      const cut = item.interrupted ? ' (cut off)' : '';
+      logger.info({ showId: meta.showId, line: text, interrupted: item.interrupted }, `magician said${cut}: ${text}`);
+    });
+
     // Any word from the visitor resets the silence watch.
     session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
       if (ev.newState === 'speaking') trick.heard();
@@ -215,7 +226,7 @@ export default defineAgent({
       tools: magicianTools(trick, (fields, msg) => logger.info({ showId: meta.showId, ...fields }, msg)),
       // The realtime model listens, takes turns and calls the tools. It answers in text, and
       // the magician's voice speaks it.
-      llm: new openai.realtime.RealtimeModel({ modalities: ['text'], apiKey: env.OPENAI_API_KEY }),
+      llm: new openai.realtime.RealtimeModel({ ...REALTIME_OPTIONS, apiKey: env.OPENAI_API_KEY }),
     });
 
     await session.start({ agent, room: ctx.room });
