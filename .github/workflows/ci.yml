@@ -19,6 +19,7 @@ jobs:
   checks:
     name: Typecheck, lint, test, build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -35,6 +36,7 @@ jobs:
   api-e2e:
     name: API e2e
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17
@@ -69,6 +71,7 @@ jobs:
   docker:
     name: Docker image ${{ matrix.app }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +91,7 @@ jobs:
   kubernetes:
     name: Kubernetes manifests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         # Explicit bash turns on pipefail, so a failed kustomize build fails the step.
