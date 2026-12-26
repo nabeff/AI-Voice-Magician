@@ -94,12 +94,52 @@ describe('Agent events, stats and limits (e2e)', () => {
     expect(show.endedAt).not.toBeNull();
   });
 
-  it('a confirm of false keeps the show REVEALED and lowers the success rate', async () => {
+  it('a confirm of false fails the show, and it still counts as a reveal that was not confirmed', async () => {
     await send(id, { type: 'reveal', card: 'QH', corrected: false });
     await send(id, { type: 'confirm', correct: false });
     const show = await prisma.show.findUniqueOrThrow({ where: { id } });
-    expect(show).toMatchObject({ status: 'REVEALED', confirmed: false });
+    expect(show).toMatchObject({ status: 'FAILED', revealedCard: 'QH', confirmed: false });
     expect((await request(server).get('/stats')).body).toEqual({ performed: 1, revealed: 1, confirmed: 0, successRate: 0 });
+  });
+
+  it('a confirm only applies to a show showing its reveal', async () => {
+    await send(id, { type: 'confirm', correct: true });
+    expect((await prisma.show.findUniqueOrThrow({ where: { id } })).confirmed).toBeNull();
+    await send(id, { type: 'fail' });
+    await send(id, { type: 'confirm', correct: true });
+    expect((await prisma.show.findUniqueOrThrow({ where: { id } })).confirmed).toBeNull();
+    expect((await request(server).get('/stats')).body).toEqual({ performed: 1, revealed: 0, confirmed: 0, successRate: 0 });
+  });
+
+  it('the fresh attempt after a wrong card reveals again and is confirmed on its own', async () => {
+    await send(id, { type: 'reveal', card: 'QH', corrected: false });
+    await send(id, { type: 'confirm', correct: false });
+    await send(id, { type: 'reveal', card: 'AS', corrected: false });
+    expect(await prisma.show.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      status: 'REVEALED',
+      revealedCard: 'AS',
+      confirmed: null,
+    });
+    await send(id, { type: 'confirm', correct: true });
+    expect((await prisma.show.findUniqueOrThrow({ where: { id } })).confirmed).toBe(true);
+    expect((await request(server).get('/stats')).body).toEqual({ performed: 1, revealed: 1, confirmed: 1, successRate: 1 });
+  });
+
+  it('GET /stats first marks shows left STARTED for over 10 minutes as ABANDONED', async () => {
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+    await prisma.show.update({ where: { id }, data: { createdAt: minutesAgo(11) } });
+    const recent = await prisma.show.create({ data: { roomName: `recent-${Date.now()}`, seed: 1, createdAt: minutesAgo(9) } });
+    expect((await request(server).get('/stats')).body).toMatchObject({ performed: 1 });
+    const stale = await prisma.show.findUniqueOrThrow({ where: { id } });
+    expect(stale.status).toBe('ABANDONED');
+    expect(stale.endedAt).not.toBeNull();
+    expect((await prisma.show.findUniqueOrThrow({ where: { id: recent.id } })).status).toBe('STARTED');
+  });
+
+  it('POST /shows also marks shows left STARTED for over 10 minutes as ABANDONED', async () => {
+    await prisma.show.update({ where: { id }, data: { createdAt: new Date(Date.now() - 11 * 60_000) } });
+    await request(server).post('/shows').expect(201);
+    expect((await prisma.show.findUniqueOrThrow({ where: { id } })).status).toBe('ABANDONED');
   });
 
   it('abandon applies to a show still running', async () => {
