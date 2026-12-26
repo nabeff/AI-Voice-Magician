@@ -16,13 +16,14 @@ import { z } from 'zod';
 import { ApiReporter } from './api-client.js';
 import { VISITOR_WAIT_MS } from './limits.js';
 import { measureFirstAudio } from './first-audio.js';
-import { OPENING, PERSONA } from './persona.js';
+import { OPENING, buildPersona } from './persona.js';
+import { audioTagFilter } from './audio-tags.js';
 import { REALTIME_OPTIONS } from './realtime.js';
 import { replyPlayed } from './reply.js';
 import { type HostPort, type StagePort, TrickSession } from './session.js';
 import { withTimeout } from './timeout.js';
 import { VisitorWords } from './visitor-words.js';
-import { magicianVoice, voiceEnv } from './voice.js';
+import { magicianVoice, performsTags, voiceEnv, voiceOptions } from './voice.js';
 
 const REQUIRED_ENV = [
   'LIVEKIT_URL',
@@ -159,7 +160,8 @@ export default defineAgent({
     const warn = (msg: string, err?: unknown) => logger.warn({ err, showId: meta.showId }, msg);
 
     // The voice's connection opens now, while the room connects.
-    const { voice: tts, warm } = magicianVoice(voiceEnv(process.env));
+    const voiceSettings = voiceEnv(process.env);
+    const { voice: tts, warm, performsTags: tagsNow } = magicianVoice(voiceSettings);
     void warm().catch((err: unknown) => warn('opening the voice connection early failed', err));
 
     const encoder = new TextEncoder();
@@ -171,7 +173,11 @@ export default defineAgent({
       },
     };
     const reporter = new ApiReporter(env.API_URL, meta.showId, env.AGENT_SECRET, warn);
-    const session = new voice.AgentSession({ tts });
+    // Audio tags reach the voice only while it performs them; any other voice would read them out.
+    const session = new voice.AgentSession({
+      tts,
+      ttsTextTransforms: ['filter_markdown', 'filter_emoji', audioTagFilter(tagsNow)],
+    });
     measureFirstAudio(session, startedAt, (ms) =>
       logger.info({ showId: meta.showId, firstAudioMs: ms }, `first audio ${ms} ms after the job started`),
     );
@@ -231,7 +237,7 @@ export default defineAgent({
     });
 
     const agent = new voice.Agent({
-      instructions: PERSONA,
+      instructions: buildPersona({ audioTags: performsTags(voiceOptions(voiceSettings).model ?? '') }),
       tools: magicianTools(trick, (fields, msg) => logger.info({ showId: meta.showId, ...fields }, msg)),
       // The realtime model listens, takes turns and calls the tools. It answers in text, and
       // the magician's voice speaks it.
