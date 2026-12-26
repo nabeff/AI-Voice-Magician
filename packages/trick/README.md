@@ -17,7 +17,7 @@ One wrong answer among the first seven is always found and fixed. A wrong answer
 
 ## Seven positions, three bit codes
 
-Each of the seven first answers has a code from 1 to 7. Locate spread 1 covers codes with the first bit set, spread 2 the second bit, spread 3 the third bit.
+Each of the seven first answers has a code from 1 to 7. Locate spread 1 covers codes with the lowest bit (the rightmost digit) set, spread 2 the middle bit, spread 3 the highest bit (the leftmost digit).
 
 | Position | Answer | Code | Locate spreads that include it |
 | -------- | ------ | ---- | ------------------------------ |

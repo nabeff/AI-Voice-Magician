@@ -76,9 +76,11 @@ function reveal(state: ShowState, v: number, corrected: boolean): { state: ShowS
 /** After all 11 answers: find the one wrong answer among the first seven, or give up. */
 function recover(state: ShowState): { state: ShowState; next: Next } {
   const a = state.answers;
-  const locate = [7, 8, 9].map((i) => a[i] as boolean);
+  // Answer indices count from 0, steps from 1: step s is answer s - 1.
+  const locate = a.slice(LOCATE_FIRST - 1, CHECK_STEP - 1);
+  const check = a[CHECK_STEP - 1];
   // The check answer must equal the XOR of the three locate answers, else a slip hit recovery.
-  if (a[10] !== locate.reduce((acc, b) => acc !== b, false)) return fail(state);
+  if (check !== locate.reduce((acc, b) => acc !== b, false)) return fail(state);
   // Syndrome bit r: the locate answer against what the first seven say. It spells the wrong position + 1.
   const syndrome = LOCATE_SETS.reduce((s, set, r) => {
     const mine = set.reduce((acc, j) => acc !== a[j], false);
@@ -88,7 +90,9 @@ function recover(state: ShowState): { state: ShowState; next: Next } {
   const fixed = a.slice(0, PARITY_STEP);
   fixed[syndrome - 1] = !fixed[syndrome - 1];
   const v = valueOf(fixed);
-  if (v >= 52 || parityBit(v) !== fixed[DATA_STEPS]) return fail(state);
+  // Flipping one answer always settles the parity, so only the range is left to check:
+  // three slips can point at a value with no card.
+  if (v >= DECK.length) return fail(state);
   return reveal(state, v, true);
 }
 
@@ -96,12 +100,13 @@ function nextFor(state: ShowState): { state: ShowState; next: Next } {
   const n = state.answers.length;
   if (n === PARITY_STEP) {
     const v = valueOf(state.answers);
-    // Parity mismatch means one slip somewhere in the seven (maybe in a high bit, so v may look
-    // like 52..63). Go to recovery. A pass with v >= 52 needs two or more slips: give up.
+    // A parity mismatch means an odd number of slips in the seven, one if the visitor slipped at
+    // most once (maybe in a high bit, so v may look like 52..63). Go to recovery. A pass with
+    // v >= 52 needs two or more slips: give up.
     if (parityBit(v) !== state.answers[DATA_STEPS]) {
       return { state, next: { type: 'spread', spread: currentSpread(state) } };
     }
-    return v >= 52 ? fail(state) : reveal(state, v, false);
+    return v >= DECK.length ? fail(state) : reveal(state, v, false);
   }
   if (n === CHECK_STEP) return recover(state);
   return { state, next: { type: 'spread', spread: currentSpread(state) } };

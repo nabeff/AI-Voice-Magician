@@ -13,22 +13,23 @@ const play = (deckIdx: number, seed: number, wrongSteps: number[]) => {
   return { next, steps };
 };
 
+/** Each seed lays the deck out differently, so the guarantees are checked on several layouts. */
+const SEEDS = [77, 3, 2026];
+
 describe('engine, recovery', () => {
-  test('one wrong answer in the first seven is found and fixed, for every card and position', () => {
+  test.each(SEEDS)('one wrong answer in the first seven is found and fixed, for every card and position (seed %i)', (seed) => {
     for (let i = 0; i < 52; i++)
       for (let wrong = 1; wrong <= 7; wrong++) {
-        const { next, steps } = play(i, 77, [wrong]);
+        const { next, steps } = play(i, seed, [wrong]);
         expect(steps).toBe(11);
         expect(next).toEqual({ type: 'reveal', card: DECK[i], corrected: true });
       }
   });
-  test('a slip in the first seven plus a slip in recovery never names a wrong card', () => {
+  test.each(SEEDS)('a slip in the first seven plus a slip in recovery is always caught (seed %i)', (seed) => {
     for (let i = 0; i < 52; i++)
       for (let a = 1; a <= 7; a++)
         for (let b = 8; b <= 11; b++) {
-          const { next } = play(i, 77, [a, b]);
-          if (next.type === 'reveal') expect(next.card).toEqual(DECK[i]);
-          else expect(next).toEqual({ type: 'fail', reason: 'inconsistent' });
+          expect(play(i, seed, [a, b]).next).toEqual({ type: 'fail', reason: 'inconsistent' });
         }
   });
   test('LOCATE_SETS cover every position with a unique code', () => {
