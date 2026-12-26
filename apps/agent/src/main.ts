@@ -2,21 +2,32 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { type JobContext, ServerOptions, cli, defineAgent, llm, log, voice } from '@livekit/agents';
 import * as openai from '@livekit/agents-plugin-openai';
-import { ParticipantKind, type RemoteParticipant, RoomEvent } from '@livekit/rtc-node';
+import {
+  ParticipantKind,
+  type RemoteParticipant,
+  type RemoteTrack,
+  type RemoteTrackPublication,
+  type Room,
+  RoomEvent,
+  TrackKind,
+} from '@livekit/rtc-node';
 import { AGENT_NAME, DispatchMetadata, STAGE_TOPIC } from '@magician/contracts';
 import { z } from 'zod';
 import { ApiReporter } from './api-client.js';
 import { VISITOR_WAIT_MS } from './limits.js';
-import { PERSONA } from './persona.js';
+import { measureFirstAudio } from './first-audio.js';
+import { OPENING, PERSONA } from './persona.js';
 import { replyPlayed } from './reply.js';
 import { type HostPort, type StagePort, TrickSession } from './session.js';
 import { withTimeout } from './timeout.js';
+import { magicianVoice } from './voice.js';
 
 const REQUIRED_ENV = [
   'LIVEKIT_URL',
   'LIVEKIT_API_KEY',
   'LIVEKIT_API_SECRET',
   'OPENAI_API_KEY',
+  'ELEVEN_API_KEY',
   'API_URL',
   'AGENT_SECRET',
 ] as const;
@@ -25,8 +36,8 @@ type RequiredEnv = Record<(typeof REQUIRED_ENV)[number], string>;
 /** CLI commands that start a worker, as opposed to --help or download-files. */
 const WORKER_COMMANDS = new Set(['dev', 'start', 'connect']);
 
-/** A warm voice for the magician, one of the realtime model's built in voices. */
-const VOICE = 'ash';
+/** The longest the opening waits for the visitor's microphone before it is spoken anyway. */
+const MIC_WAIT_MS = 1000;
 
 function missingEnv(): string[] {
   return REQUIRED_ENV.filter((name) => !process.env[name]?.trim());
@@ -60,6 +71,22 @@ function parseMetadata(raw: string): Parsed {
   if (result.success) return { ok: true, meta: result.data };
   const issues = result.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`);
   return { ok: false, error: issues.join('; ') };
+}
+
+/** Resolves once the visitor's microphone track is subscribed, or after `ms` at the latest. */
+async function visitorMicReady(room: Room, visitor: RemoteParticipant, ms: number): Promise<void> {
+  const subscribed = () =>
+    [...visitor.trackPublications.values()].some((pub) => pub.kind === TrackKind.KIND_AUDIO && pub.track);
+  if (subscribed()) return;
+  let onTrack: ((track: RemoteTrack, pub: RemoteTrackPublication, p: RemoteParticipant) => void) | undefined;
+  const ready = new Promise<void>((resolve) => {
+    onTrack = (track, _pub, participant) => {
+      if (participant.identity === visitor.identity && track.kind === TrackKind.KIND_AUDIO) resolve();
+    };
+    room.on(RoomEvent.TrackSubscribed, onTrack);
+  });
+  await withTimeout(ready, ms);
+  if (onTrack) room.off(RoomEvent.TrackSubscribed, onTrack);
 }
 
 function magicianTools(trick: TrickSession) {
@@ -108,6 +135,7 @@ function magicianTools(trick: TrickSession) {
 
 export default defineAgent({
   entry: async (ctx: JobContext) => {
+    const startedAt = Date.now();
     const logger = log().child({ room: ctx.room.name });
     const parsed = parseMetadata(ctx.job.metadata);
     if (!parsed.ok) {
@@ -119,6 +147,10 @@ export default defineAgent({
     const env = readEnv();
     const warn = (msg: string, err?: unknown) => logger.warn({ err, showId: meta.showId }, msg);
 
+    // The voice's connection opens now, while the room connects.
+    const { voice: tts, warm } = magicianVoice(env);
+    void warm().catch((err: unknown) => warn('opening the voice connection early failed', err));
+
     const encoder = new TextEncoder();
     const stage: StagePort = {
       async publish(event) {
@@ -128,7 +160,10 @@ export default defineAgent({
       },
     };
     const reporter = new ApiReporter(env.API_URL, meta.showId, env.AGENT_SECRET, warn);
-    const session = new voice.AgentSession();
+    const session = new voice.AgentSession({ tts });
+    measureFirstAudio(session, startedAt, (ms) =>
+      logger.info({ showId: meta.showId, firstAudioMs: ms }, `first audio ${ms} ms after the job started`),
+    );
     // The magician's voice, and its way out: the same leave() a visitor leaving goes through, below.
     const host: HostPort = {
       async speak(instructions) {
@@ -166,7 +201,9 @@ export default defineAgent({
     const agent = new voice.Agent({
       instructions: PERSONA,
       tools: magicianTools(trick),
-      llm: new openai.realtime.RealtimeModel({ voice: VOICE, apiKey: env.OPENAI_API_KEY }),
+      // The realtime model listens, takes turns and calls the tools. It answers in text, and
+      // the magician's voice speaks it.
+      llm: new openai.realtime.RealtimeModel({ modalities: ['text'], apiKey: env.OPENAI_API_KEY }),
     });
 
     await session.start({ agent, room: ctx.room });
@@ -180,12 +217,17 @@ export default defineAgent({
       return;
     }
     if (leaving) return;
+    await visitorMicReady(ctx.room, visitor.value, MIC_WAIT_MS);
+    if (leaving) return;
 
+    // The opening is fixed copy: it goes straight to the voice, with no wait for the model.
     trick.open();
-    session.generateReply({
-      instructions:
-        'Begin the show. Greet the visitor with your exact opening line, then ask them to think of any card from a normal deck and keep it secret.',
-    });
+    const opening = session.say(OPENING);
+    // Once it has played, the realtime model is told it was said, so it never repeats it.
+    void opening
+      .waitForPlayout()
+      .then(() => agent.updateChatCtx(agent.chatCtx))
+      .catch((err: unknown) => warn('sharing the opening with the model failed', err));
   },
 });
 
@@ -201,5 +243,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.exit(1);
     }
   }
-  cli.runApp(new ServerOptions({ agent: fileURLToPath(import.meta.url), agentName: AGENT_NAME }));
+  cli.runApp(
+    new ServerOptions({
+      agent: fileURLToPath(import.meta.url),
+      agentName: AGENT_NAME,
+      // Production keeps warm job processes by default, dev keeps none: one warm process saves
+      // about a second before the first word in dev too.
+      numIdleProcesses: process.argv[2] === 'dev' ? 1 : undefined,
+    }),
+  );
 }

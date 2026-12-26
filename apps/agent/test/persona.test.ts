@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERSONA } from '../src/persona';
+import { GREETING, OPENING, PERSONA } from '../src/persona';
 
 const REQUIRED = [
   'Hello, visitor or stranger. Since you ran this, you are probably wondering what this is about.',
@@ -18,6 +18,12 @@ const REQUIRED = [
 describe('PERSONA', () => {
   it.each(REQUIRED)('contains %s', (line) => {
     expect(PERSONA).toContain(line);
+  });
+
+  it('opens with the fixed greeting, and knows the opening was already spoken', () => {
+    expect(OPENING.startsWith(GREETING)).toBe(true);
+    expect(PERSONA).toContain(OPENING);
+    expect(OPENING).not.toMatch(/[\u2014\u2013]/);
   });
 
   it('contains no em dash or en dash', () => {
