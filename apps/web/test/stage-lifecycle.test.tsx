@@ -25,6 +25,12 @@ const show = vi.hoisted(() => {
   };
 });
 
+// What the room says to the stage: stage events on the data topic, and the magician in the room or not.
+const link = vi.hoisted(() => ({
+  onMessage: null as ((message: { payload: Uint8Array }) => void) | null,
+  agent: undefined as { identity: string } | undefined,
+}));
+
 // Every Room the stage makes, with connect and the microphone held open until the test says so.
 const rooms = vi.hoisted(() => {
   const made: FakeRoom[] = [];
@@ -32,13 +38,15 @@ const rooms = vi.hoisted(() => {
     connected = false;
     connects = 0;
     disconnects = 0;
+    handlers = new Map<string, () => void>();
     private finishConnect: (() => void) | null = null;
     private finishMic: (() => void) | null = null;
     constructor() {
       made.push(this);
     }
     startAudio = async () => {};
-    on() {
+    on(event: string, handler: () => void) {
+      this.handlers.set(event, handler);
       return this;
     }
     connect = () => {
@@ -79,8 +87,11 @@ vi.mock('livekit-client', () => ({
 vi.mock('@livekit/components-react', () => ({
   RoomContext: createContext(undefined),
   RoomAudioRenderer: () => null,
-  useDataChannel: () => ({}),
-  useVoiceAssistant: () => ({ agent: undefined, audioTrack: undefined }),
+  useDataChannel: (_topic: string, onMessage: (message: { payload: Uint8Array }) => void) => {
+    link.onMessage = onMessage;
+    return {};
+  },
+  useVoiceAssistant: () => ({ agent: link.agent, audioTrack: undefined }),
   useTrackVolume: () => 0,
   useAudioPlayback: () => ({ canPlayAudio: true, startAudio: async () => {} }),
 }));
@@ -103,6 +114,8 @@ globalThis.ResizeObserver ??= class {
 beforeEach(() => {
   show.reset();
   rooms.made.length = 0;
+  link.onMessage = null;
+  link.agent = undefined;
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
     value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [] })) },
@@ -182,5 +195,69 @@ describe('Stage lifecycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Begin again' }));
     await flush();
     expect(show.calls).toBe(2);
+  });
+
+  /** Begins a show, connects, and seats the magician. */
+  async function seated() {
+    const view = render(<Stage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Begin' }));
+    await flush();
+    show.resolve(SHOW);
+    await flush();
+    const room = rooms.made.at(-1)!;
+    room.endConnect();
+    await flush();
+    room.endMic();
+    await flush();
+    link.agent = { identity: 'magician' };
+    view.rerender(<Stage />);
+    await flush();
+    return { ...view, room };
+  }
+
+  const say = (event: object) =>
+    act(() => link.onMessage?.({ payload: new TextEncoder().encode(JSON.stringify(event)) }));
+
+  it('the magician leaving after the reveal ends the show and lets go of the room', async () => {
+    const { rerender, room } = await seated();
+    say({ type: 'reveal', card: 'QH', corrected: false });
+    await flush();
+    expect(screen.queryByRole('button', { name: 'Leave the table' })).not.toBeNull();
+    link.agent = undefined;
+    rerender(<Stage />);
+    await flush();
+    expect(screen.getByText('Thank you for playing.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Begin again' })).toBeTruthy();
+    expect(room.connected).toBe(false);
+  });
+
+  it('the magician leaving after a bow ends the show', async () => {
+    const { rerender, room } = await seated();
+    say({ type: 'bow' });
+    await flush();
+    link.agent = undefined;
+    rerender(<Stage />);
+    await flush();
+    expect(screen.getByText('Thank you for playing.')).toBeTruthy();
+    expect(room.connected).toBe(false);
+  });
+
+  it('the room closing after the reveal ends the show too', async () => {
+    const { room } = await seated();
+    say({ type: 'reveal', card: 'QH', corrected: false });
+    await flush();
+    act(() => room.handlers.get('disconnected')?.());
+    await flush();
+    expect(screen.getByText('Thank you for playing.')).toBeTruthy();
+  });
+
+  it('the magician leaving mid show is a lost connection, not an ending', async () => {
+    const { rerender } = await seated();
+    say({ type: 'spread', step: 1, kind: 'main', cards: ['QH', '2C'] });
+    await flush();
+    link.agent = undefined;
+    rerender(<Stage />);
+    await flush();
+    expect(screen.getByText('The connection to the magician was lost.')).toBeTruthy();
   });
 });
