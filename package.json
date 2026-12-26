@@ -8,7 +8,8 @@
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "k8s:up": "bash scripts/k8s-up.sh",
-    "k8s:down": "bash scripts/k8s-down.sh"
+    "k8s:down": "bash scripts/k8s-down.sh",
+    "replay-show": "pnpm --filter agent exec tsx ../../scripts/replay-show.ts"
   },
   "devDependencies": {
     "eslint": "^10.17.0",
