@@ -62,7 +62,7 @@ function onEvent(state: StageState, event: StageEvent): StageState {
     case 'bow':
       return { phase: 'bow' };
     default:
-      // 'listening' keeps the table as it is; anything unknown is ignored.
+      // Anything unknown keeps the table as it is.
       return state;
   }
 }

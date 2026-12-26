@@ -22,13 +22,13 @@ describe('StageEvent', () => {
       { type: 'spread', step: 1, kind: 'main', cards: ['AS', '2H'] },
       { type: 'reveal', card: 'AS', corrected: false },
       { type: 'fail' },
-      { type: 'listening' },
       { type: 'bow' },
     ];
     for (const e of ok) expect(StageEvent.parse(e)).toEqual(e);
   });
   it('rejects unknown type, string step, missing card, bad kind, zero step, empty card', () => {
     expect(StageEvent.safeParse({ type: 'nope' }).success).toBe(false);
+    expect(StageEvent.safeParse({ type: 'listening' }).success).toBe(false);
     expect(StageEvent.safeParse({ type: 'spread', step: '1', kind: 'main', cards: [] }).success).toBe(false);
     expect(StageEvent.safeParse({ type: 'reveal', corrected: false }).success).toBe(false);
     expect(StageEvent.safeParse({ type: 'spread', step: 1, kind: 'x', cards: [] }).success).toBe(false);

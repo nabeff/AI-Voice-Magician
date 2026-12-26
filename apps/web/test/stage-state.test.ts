@@ -51,11 +51,6 @@ describe('stageReducer', () => {
     expect(stageReducer(failed, { type: 'disconnected' }).phase).toBe('ended');
   });
 
-  it('listening keeps the current phase', () => {
-    const s: StageState = { phase: 'spread', step: 2, cards: ['QH'] };
-    expect(stageReducer(s, { type: 'event', event: { type: 'listening' } })).toBe(s);
-  });
-
   it('room events are ignored when no show is running', () => {
     for (const s of [{ phase: 'idle' }, { phase: 'error', message: 'x' }, { phase: 'ended' }] as StageState[]) {
       expect(

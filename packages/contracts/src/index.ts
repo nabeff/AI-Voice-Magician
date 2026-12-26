@@ -13,7 +13,7 @@ export const StageEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('spread'), step: Step, kind: SpreadKind, cards: z.array(CardCode) }),
   z.object({ type: z.literal('reveal'), card: CardCode, corrected: z.boolean() }),
   z.object({ type: z.literal('fail') }),
-  z.object({ type: z.literal('listening') }),
+  // The magician takes a bow before leaving a show that ends without a card on screen.
   z.object({ type: z.literal('bow') }),
 ]);
 export type StageEvent = z.infer<typeof StageEvent>;
