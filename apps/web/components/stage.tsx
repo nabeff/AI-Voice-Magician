@@ -234,55 +234,73 @@ export function Stage() {
   const [room, setRoom] = useState<Room | null>(null);
   const attempt = useRef(0);
 
+  // The attempt a Begin press is running, 0 when none. A second press while one runs is ignored,
+  // so a double click never asks for the microphone twice or spends two shows.
+  const busy = useRef(0);
+
   const begin = useCallback(async () => {
+    if (busy.current) return;
     const id = ++attempt.current;
+    busy.current = id;
     const stale = () => id !== attempt.current;
     dispatch({ type: 'begin' });
 
     // Made inside the click, so the browser lets the magician's voice play.
     const next = new Room();
     void next.startAudio().catch(() => {});
+    // Every way out of a stale attempt lets go of its room, connected or not.
+    const drop = () => void next.disconnect();
 
     try {
-      await askForMicrophone();
-    } catch (err) {
-      void next.disconnect();
-      if (!stale()) dispatch(micAction(err));
-      return;
-    }
+      try {
+        await askForMicrophone();
+      } catch (err) {
+        drop();
+        if (!stale()) dispatch(micAction(err));
+        return;
+      }
+      if (stale()) return drop();
 
-    let show: CreateShowResponse;
-    try {
-      show = await startShow();
-    } catch (err) {
-      void next.disconnect();
-      if (!stale()) dispatch({ type: 'error', message: err instanceof Error ? err.message : UNREACHABLE });
-      return;
-    }
-    if (stale()) {
-      void next.disconnect();
-      return;
-    }
+      let show: CreateShowResponse;
+      try {
+        show = await startShow();
+      } catch (err) {
+        drop();
+        if (!stale()) dispatch({ type: 'error', message: err instanceof Error ? err.message : UNREACHABLE });
+        return;
+      }
+      if (stale()) return drop();
 
-    next.on(RoomEvent.Disconnected, () => {
-      if (!stale()) dispatch({ type: 'disconnected' });
-    });
-    setRoom(next);
+      next.on(RoomEvent.Disconnected, () => {
+        if (!stale()) dispatch({ type: 'disconnected' });
+      });
+      setRoom(next);
 
-    try {
-      await next.connect(show.livekitUrl, show.token);
-    } catch {
-      if (!stale()) dispatch({ type: 'error', message: UNREACHABLE });
-      return;
-    }
-    if (stale()) return;
-    dispatch({ type: 'connected' });
+      try {
+        await next.connect(show.livekitUrl, show.token);
+      } catch {
+        drop();
+        if (!stale()) dispatch({ type: 'error', message: UNREACHABLE });
+        return;
+      }
+      if (stale()) return drop();
+      dispatch({ type: 'connected' });
 
-    try {
-      await next.localParticipant.setMicrophoneEnabled(true);
-    } catch (err) {
-      if (!stale()) dispatch(micAction(err));
+      try {
+        await next.localParticipant.setMicrophoneEnabled(true);
+      } catch (err) {
+        if (!stale()) dispatch(micAction(err));
+      }
+      if (stale()) drop();
+    } finally {
+      if (busy.current === id) busy.current = 0;
     }
+  }, []);
+
+  /** Ends the running attempt: its own flow sees it is stale and lets go of its room. */
+  const abandon = useCallback(() => {
+    attempt.current++;
+    busy.current = 0;
   }, []);
 
   const leave = useCallback(() => dispatch({ type: 'leave' }), []);
@@ -291,15 +309,22 @@ export function Stage() {
   const live = isLive(state);
   useEffect(() => {
     if (live || !room) return;
-    attempt.current++;
+    abandon();
     void room.disconnect();
     setRoom(null);
-  }, [live, room]);
+  }, [live, room, abandon]);
 
-  // Leaving the page leaves the room, so the magician knows the visitor has gone.
+  // Leaving the page ends the attempt and leaves the room, so the magician knows the visitor
+  // has gone and no microphone stays open behind a closed page.
   const roomRef = useRef<Room | null>(null);
   roomRef.current = room;
-  useEffect(() => () => void roomRef.current?.disconnect(), []);
+  useEffect(
+    () => () => {
+      abandon();
+      void roomRef.current?.disconnect();
+    },
+    [abandon],
+  );
 
   // The tree keeps its shape with or without a room, so the table never remounts mid show.
   return (
