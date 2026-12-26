@@ -403,6 +403,43 @@ body {
   opacity: 1;
 }
 
+/* The magician's voice: a string between two pins. */
+
+.voice-string {
+  width: 148px;
+}
+
+.voice-string svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.voice-string-line {
+  fill: none;
+  stroke: var(--chalk);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.voice-string-lens {
+  fill: var(--chalk);
+  opacity: 0.06;
+}
+
+.voice-string-pins {
+  fill: var(--felt-red);
+}
+
+@media (min-width: 640px) {
+  .voice-string {
+    width: 200px;
+  }
+}
+
 /* Words under the deck. */
 
 .words {
