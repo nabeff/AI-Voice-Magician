@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { AgentDispatchClient } from 'livekit-server-sdk';
-import { LiveKitServerGateway } from './livekit-server.gateway.js';
+import { LiveKitNotConfiguredError, LiveKitServerGateway } from './livekit-server.gateway.js';
 
 const config = new ConfigService({
   LIVEKIT_URL: 'wss://example.livekit.cloud',
@@ -44,5 +44,34 @@ describe('LiveKitServerGateway', () => {
 
   it('exposes the LiveKit url', () => {
     expect(new LiveKitServerGateway(config).url()).toBe('wss://example.livekit.cloud');
+  });
+});
+
+describe('LiveKitServerGateway without LiveKit settings', () => {
+  const empty = new ConfigService({ LIVEKIT_URL: '', LIVEKIT_API_KEY: '' });
+
+  it('can be created, so the api still starts', () => {
+    expect(() => new LiveKitServerGateway(empty)).not.toThrow();
+  });
+
+  it('refuses to mint a token and names every missing variable', async () => {
+    await expect(new LiveKitServerGateway(empty).createToken('show-abc', 'visitor-abc')).rejects.toThrow(
+      'LiveKit is not configured, missing LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET',
+    );
+  });
+
+  it('refuses to dispatch the magician', async () => {
+    const createDispatch = vi.spyOn(AgentDispatchClient.prototype, 'createDispatch');
+    await expect(
+      new LiveKitServerGateway(empty).dispatchAgent('show-abc', { showId: 'abc', seed: 42 }),
+    ).rejects.toThrow(LiveKitNotConfiguredError);
+    expect(createDispatch).not.toHaveBeenCalled();
+  });
+
+  it('names only the variables that are missing', async () => {
+    const partial = new ConfigService({ LIVEKIT_URL: 'wss://example.livekit.cloud', LIVEKIT_API_KEY: 'key' });
+    await expect(new LiveKitServerGateway(partial).createToken('show-abc', 'visitor-abc')).rejects.toThrow(
+      'LiveKit is not configured, missing LIVEKIT_API_SECRET',
+    );
   });
 });

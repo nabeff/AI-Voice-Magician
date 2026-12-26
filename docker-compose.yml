@@ -32,7 +32,8 @@ services:
       - path: .env
         required: false
     environment:
-      # The api needs LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET and AGENT_SECRET from .env to start.
+      # Shows need LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET and AGENT_SECRET from .env.
+      # Without the LiveKit ones the api still starts, and POST /shows answers 502 with a log line naming them.
       DATABASE_URL: postgresql://magician:magician@postgres:5432/magician
       PORT: "4000"
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:${WEB_PORT:-3000}}
@@ -47,7 +48,7 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
-    # A missing variable stops the api at boot, so it gives up after a few tries instead of looping.
+    # A missing DATABASE_URL or a failed migration stops the api, so it gives up after a few tries instead of looping.
     restart: on-failure:5
 
   agent:

@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { BadGatewayException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { AgentEvent, CreateShowResponse, Stats } from '@magician/contracts';
+import { LiveKitNotConfiguredError } from '../livekit/livekit-server.gateway.js';
 import { LiveKitGateway } from '../livekit/livekit.gateway.js';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service.js';
@@ -30,7 +31,12 @@ export class ShowsService {
       await this.livekit.dispatchAgent(show.roomName, { showId: show.id, seed });
       return { showId: show.id, roomName: show.roomName, token, livekitUrl: this.livekit.url() };
     } catch (error) {
-      this.logger.error(`Could not start show ${show.id}`, error instanceof Error ? error.stack : error);
+      if (error instanceof LiveKitNotConfiguredError) {
+        // A setup problem, not a crash: one line that says what to set is more useful than a stack.
+        this.logger.error(`Could not start show ${show.id}: ${error.message}`);
+      } else {
+        this.logger.error(`Could not start show ${show.id}`, error instanceof Error ? error.stack : error);
+      }
       await this.prisma.show.delete({ where: { id: show.id } });
       throw new BadGatewayException('Could not start the show');
     }
