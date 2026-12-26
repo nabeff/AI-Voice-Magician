@@ -94,21 +94,31 @@ jobs:
         shell: bash
     env:
       KUSTOMIZE_VERSION: v5.8.0
+      KUSTOMIZE_SHA256: 4dfa8307358dd9284aa4d2b1d5596766a65b93433e8fa3f9f74498941f01c5ef
       KUBECONFORM_VERSION: v0.8.0
+      KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+      # The Kubernetes version of the kind node scripts/k8s-up.sh creates (kindest/node:v1.37.0).
+      KUBERNETES_VERSION: 1.37.0
     steps:
       - uses: actions/checkout@v5
       - name: Install kustomize and kubeconform
         run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP/bin" kustomize
-          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP/bin" kubeconform
+          cd "$RUNNER_TEMP"
+          mkdir -p bin
+          curl -fsSL -o kustomize.tar.gz \
+            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          # Hashes from each release's published checksums file. A changed archive fails here.
+          printf '%s  %s\n' "$KUSTOMIZE_SHA256" kustomize.tar.gz "$KUBECONFORM_SHA256" kubeconform.tar.gz | sha256sum --check --strict
+          tar -xzf kustomize.tar.gz -C bin kustomize
+          tar -xzf kubeconform.tar.gz -C bin kubeconform
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Validate the local overlay
         run: |
           kustomize version
           kubeconform -v
-          kustomize build deploy/k8s/overlays/local | kubeconform -strict -summary
+          kustomize build deploy/k8s/overlays/local \
+            | kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION"
       - name: Validate the secret example
-        run: kubeconform -strict -summary deploy/k8s/base/secret.example.yaml
+        run: kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" deploy/k8s/base/secret.example.yaml

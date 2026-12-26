@@ -4,14 +4,14 @@ The whole stack (postgres, api, agent, web) on a local [kind](https://kind.sigs.
 
 ## Run it locally
 
-Needs Docker (Colima works), `kubectl` and `kind` (`brew install kind`).
+Needs Docker (Colima works), `kubectl` and `kind` (`brew install kubectl kind`). The cluster runs Kubernetes 1.37 (`kindest/node:v1.37.0`), the same version CI validates the manifests against.
 
 ```sh
 pnpm k8s:up     # create the kind cluster "magician", build and load the images, apply, wait
 pnpm k8s:down   # delete the cluster and its database volume
 ```
 
-`SKIP_BUILD=1 pnpm k8s:up` reuses images you already built.
+`SKIP_BUILD=1 pnpm k8s:up` reuses images you already built. Running it again on a live cluster restarts api, web and agent, so rebuilt images and a changed Secret reach the pods.
 
 Then forward the two services, each in its own terminal:
 
@@ -53,9 +53,11 @@ kubectl -n magician create secret generic magician-env --from-env-file=.env \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
+`--from-env-file` keeps quote characters as part of the value, so write `.env` values without quotes (`KEY=value`, not `KEY="value"`).
+
 Never commit a filled Secret. `DATABASE_URL`, `PORT`, `API_URL` and `WEB_ORIGIN` from the manifests win over the same keys in `.env`, so a `.env` written for local development does not break the cluster.
 
-Without the Secret the api still starts: `/health` works and `POST /shows` answers 502 with a log line naming the missing LiveKit variables.
+Without the Secret the api still starts: `/health` works, `POST /shows` answers 502 with a log line naming the missing LiveKit variables, and with no `AGENT_SECRET` the agent events endpoint refuses every call (401).
 
 ## Start the agent
 
