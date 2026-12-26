@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { ApiReporter } from './api-client.js';
 import { PERSONA } from './persona.js';
 import { type StagePort, TrickSession } from './session.js';
+import { withTimeout } from './timeout.js';
 
 const REQUIRED_ENV = [
   'LIVEKIT_URL',
@@ -24,6 +25,9 @@ const WORKER_COMMANDS = new Set(['dev', 'start', 'connect']);
 
 /** A warm voice for the magician, one of the realtime model's built in voices. */
 const VOICE = 'ash';
+
+/** How long the magician waits for the visitor to join before leaving. */
+const VISITOR_WAIT_MS = 90_000;
 
 function missingEnv(): string[] {
   return REQUIRED_ENV.filter((name) => !process.env[name]?.trim());
@@ -43,13 +47,20 @@ function loadEnvFiles(): void {
   }
 }
 
-function parseMetadata(raw: string): DispatchMetadata | undefined {
+type Parsed = { ok: true; meta: DispatchMetadata } | { ok: false; error: string };
+
+/** Parses the dispatch metadata. The error names what is wrong, never the raw metadata. */
+function parseMetadata(raw: string): Parsed {
+  let json: unknown;
   try {
-    const result = DispatchMetadata.safeParse(JSON.parse(raw));
-    return result.success ? result.data : undefined;
+    json = JSON.parse(raw);
   } catch {
-    return undefined;
+    return { ok: false, error: 'metadata is not valid JSON' };
   }
+  const result = DispatchMetadata.safeParse(json);
+  if (result.success) return { ok: true, meta: result.data };
+  const issues = result.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`);
+  return { ok: false, error: issues.join('; ') };
 }
 
 function magicianTools(trick: TrickSession) {
@@ -92,12 +103,13 @@ function magicianTools(trick: TrickSession) {
 export default defineAgent({
   entry: async (ctx: JobContext) => {
     const logger = log().child({ room: ctx.room.name });
-    const meta = parseMetadata(ctx.job.metadata);
-    if (!meta) {
-      logger.error({ metadata: ctx.job.metadata }, 'invalid dispatch metadata, leaving the room');
+    const parsed = parseMetadata(ctx.job.metadata);
+    if (!parsed.ok) {
+      logger.error({ error: parsed.error }, 'invalid dispatch metadata, leaving the room');
       ctx.shutdown('invalid dispatch metadata');
       return;
     }
+    const meta = parsed.meta;
     const env = readEnv();
     const warn = (msg: string, err?: unknown) => logger.warn({ err, showId: meta.showId }, msg);
 
@@ -113,14 +125,23 @@ export default defineAgent({
     const trick = new TrickSession(meta, stage, reporter, warn);
 
     // A show still running when the job ends is abandoned. abandon() is a no op otherwise.
-    ctx.addShutdownCallback(() => trick.abandon());
+    ctx.addShutdownCallback(() => trick.abandon().catch((err: unknown) => warn('abandon on shutdown failed', err)));
 
+    // Ends the job once. The show is abandoned first, and shutdown runs even if that fails.
     let leaving = false;
-    ctx.room.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
-      if (participant.kind === ParticipantKind.AGENT || leaving) return;
+    const leave = (reason: string) => {
+      if (leaving) return;
       leaving = true;
-      logger.info({ showId: meta.showId, identity: participant.identity }, 'visitor left, ending the show');
-      void trick.abandon().then(() => ctx.shutdown('visitor left'));
+      logger.info({ showId: meta.showId, reason }, 'ending the show');
+      void trick
+        .abandon()
+        .catch((err: unknown) => warn('abandon failed', err))
+        .finally(() => ctx.shutdown(reason));
+    };
+
+    ctx.room.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
+      if (participant.kind === ParticipantKind.AGENT) return;
+      leave('visitor left');
     });
 
     const agent = new voice.Agent({
@@ -132,7 +153,15 @@ export default defineAgent({
 
     await session.start({ agent, room: ctx.room });
     await ctx.connect();
-    await ctx.waitForParticipant();
+    const visitor = await withTimeout(ctx.waitForParticipant(), VISITOR_WAIT_MS).catch((err: unknown) => {
+      warn('waiting for the visitor failed', err);
+      return { ok: false } as const;
+    });
+    if (!visitor.ok) {
+      leave(`no visitor joined within ${VISITOR_WAIT_MS / 1000} seconds`);
+      return;
+    }
+    if (leaving) return;
 
     session.generateReply({
       instructions:
