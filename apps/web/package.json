@@ -12,8 +12,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@livekit/components-react": "^2.9.26",
     "@magician/contracts": "workspace:*",
     "@magician/trick": "workspace:*",
+    "livekit-client": "^2.26.3",
     "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

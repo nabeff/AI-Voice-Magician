@@ -6,19 +6,28 @@ import { CardFace, readCard } from './card-face';
 
 interface RevealProps {
   code: string;
-  /** Rendered card width in pixels. */
+  /**
+   * Rendered card width in pixels. Left out, the card sizes itself from the table it sits on
+   * with container units, so it never measures after load and never jumps.
+   */
   size?: number;
 }
+
+/** Width the SVG draws at before CSS fits it to the table. Only the aspect ratio matters. */
+const DRAW_W = 280;
 
 /** When the face has turned, in milliseconds. The caption speaks then, not before. */
 export const REVEAL_NAME_AT = 900;
 
 /** The visitor's card: lifts off the table, turns over and settles in front. */
-export function Reveal({ code, size = 260 }: RevealProps) {
+export function Reveal({ code, size }: RevealProps) {
   const card = readCard(code);
   const name = card ? cardName(card) : '';
-  const height = (size * 88) / 63;
-  const box: CSSProperties = { width: size, height, '--w': `${size}px` } as CSSProperties;
+  const fixed = size !== undefined;
+  const draw = size ?? DRAW_W;
+  const box: CSSProperties | undefined = fixed
+    ? ({ width: size, height: (size * 88) / 63, '--w': `${size}px` } as CSSProperties)
+    : undefined;
 
   // The caption is the only voice of the reveal. It mounts empty and gets the name once the
   // card has turned, so screen readers hear the change, and hear it once.
@@ -31,17 +40,17 @@ export function Reveal({ code, size = 260 }: RevealProps) {
 
   return (
     <figure className="reveal flex flex-col items-center">
-      <div className="reveal-travel relative" style={box} aria-hidden>
+      <div className={`reveal-travel relative${fixed ? '' : ' reveal-fit'}`} style={box} aria-hidden>
         <div className="reveal-shadow" />
         <div className="reveal-flip h-full w-full">
           <div className="reveal-side">
             <div className="card-body">
-              <CardFace code={code} size={size} faceDown />
+              <CardFace code={code} size={draw} faceDown />
             </div>
           </div>
           <div className="reveal-side reveal-side--face">
             <div className="card-body relative">
-              <CardFace code={code} size={size} />
+              <CardFace code={code} size={draw} />
               <div className="reveal-sheen" />
             </div>
           </div>

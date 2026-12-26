@@ -12,6 +12,8 @@ interface SpreadProps {
 }
 
 interface Deal {
+  /** Counts deals, so a new deal of the same step still gets fresh cards and motion. */
+  id: number;
   step: number;
   cards: string[];
   /** Fixed when the deal starts, so it never shifts mid motion. */
@@ -22,16 +24,17 @@ const STAGGER = 26;
 const COLLECT_STAGGER = 6;
 const COLLECT_TIME = 340;
 
-/** Fans the cards across the table and deals them in, one after another, on every new step. */
+/** Fans the cards across the table and deals them in, one after another, on every new deal. */
 export function Spread({ step, cards }: SpreadProps) {
   const [ref, size] = useSize<HTMLDivElement>();
-  const [current, setCurrent] = useState<Deal>({ step, cards, delay: 0 });
+  const [current, setCurrent] = useState<Deal>({ id: 0, step, cards, delay: 0 });
   const [leaving, setLeaving] = useState<Deal | null>(null);
 
-  // A new step gathers the old spread back to the pile, then deals the new one.
-  if (current.step !== step) {
+  // A new step, or new cards for the same step, gathers the old spread back to the pile and
+  // deals the new one. Cards compare by their codes, so a fresh array of the same cards is no deal.
+  if (current.step !== step || current.cards.join(',') !== cards.join(',')) {
     setLeaving(current);
-    setCurrent({ step, cards, delay: COLLECT_TIME * 0.7 });
+    setCurrent({ id: current.id + 1, step, cards, delay: COLLECT_TIME * 0.7 });
   }
 
   useEffect(() => {
@@ -44,13 +47,18 @@ export function Spread({ step, cards }: SpreadProps) {
   }, [leaving]);
 
   return (
-    <div ref={ref} className="relative h-full w-full" aria-label={`Spread ${step}`} role="group">
+    <div
+      ref={ref}
+      className="relative h-full w-full"
+      role={cards.length > 0 ? 'group' : undefined}
+      aria-label={cards.length > 0 ? `Spread ${step}` : undefined}
+    >
       {size && leaving && (
-        <Layer key={`out-${leaving.step}`} deal={leaving} width={size.width} height={size.height} mode="collect" />
+        <Layer key={`out-${leaving.id}`} deal={leaving} width={size.width} height={size.height} mode="collect" />
       )}
       {size && (
         <Layer
-          key={`in-${current.step}`}
+          key={`in-${current.id}`}
           deal={current}
           width={size.width}
           height={size.height}

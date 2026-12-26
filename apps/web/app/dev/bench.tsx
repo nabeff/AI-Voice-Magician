@@ -5,7 +5,8 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { CardFace } from '@/components/card-face';
 import { Reveal } from '@/components/reveal';
 import { Spread } from '@/components/spread';
-import { Stage } from '@/components/stage';
+import { StageFrame, StageView } from '@/components/stage';
+import type { StageState } from '@/lib/stage-state';
 import { VoiceMeter } from '@/components/voice-meter';
 
 const SPREADS: string[][] = [
@@ -21,7 +22,37 @@ const SPREADS: string[][] = [
 
 const REVEAL_CARD = 'QH';
 
-export type View = 'spread' | 'reveal' | 'deck';
+export type View =
+  | 'spread'
+  | 'reveal'
+  | 'deck'
+  | 'idle'
+  | 'connecting'
+  | 'mic'
+  | 'error'
+  | 'ended'
+  | 'greeting'
+  | 'show';
+
+const SCREENS: Partial<Record<View, StageState>> = {
+  idle: { phase: 'idle' },
+  connecting: { phase: 'connecting' },
+  mic: { phase: 'mic-blocked' },
+  error: { phase: 'error', message: 'The magician could not be reached.' },
+  ended: { phase: 'ended' },
+  greeting: { phase: 'greeting' },
+};
+
+/** A whole show in order, to watch every change between phases. */
+const SHOW: StageState[] = [
+  { phase: 'idle' },
+  { phase: 'connecting' },
+  { phase: 'greeting' },
+  { phase: 'spread', step: 1, cards: SPREADS[0] ?? [] },
+  { phase: 'spread', step: 2, cards: SPREADS[1] ?? [] },
+  { phase: 'reveal', card: REVEAL_CARD },
+  { phase: 'ended' },
+];
 
 interface BenchProps {
   view: View;
@@ -29,25 +60,35 @@ interface BenchProps {
   freeze: number | null;
   count: number;
   controls: boolean;
+  /** Show view: where to start, and how often to move on by itself (ms, 0 for never). */
+  from: number;
+  auto: number;
 }
 
-export function Bench({ view: initialView, freeze, count, controls }: BenchProps) {
+export function Bench({ view: initialView, freeze, count, controls, from, auto }: BenchProps) {
   const [view, setView] = useState<View>(initialView);
   const [step, setStep] = useState(1);
   const [replay, setReplay] = useState(0);
   const level = useFakeLevel(freeze === null);
-  const [cardSize, setCardSize] = useState<number | null>(null);
-  useEffect(() => setCardSize(revealSize()), []);
 
   const cards = spreadFor(step, count);
   const frozen: CSSProperties | undefined =
     freeze === null ? undefined : ({ '--freeze': `${freeze}ms` } as CSSProperties);
 
   if (view === 'deck') return <DeckSheet />;
+  if (view === 'show') return <ShowRun from={from} auto={auto} controls={controls} level={level} />;
+  const screen = SCREENS[view];
+  if (screen) {
+    return (
+      <div className={freeze === null ? undefined : 'frozen'} style={frozen}>
+        <StageView state={screen} meter={<VoiceMeter level={view === 'greeting' ? level : 0} />} onLeave={() => {}} />
+      </div>
+    );
+  }
 
   return (
     <div className={freeze === null ? undefined : 'frozen'} style={frozen}>
-      <Stage
+      <StageFrame
         step={view === 'spread' ? step : null}
         meter={<VoiceMeter level={freeze === null ? level : 0.55} />}
       >
@@ -55,10 +96,10 @@ export function Bench({ view: initialView, freeze, count, controls }: BenchProps
           <Spread step={step} cards={cards} />
         ) : (
           <div className="flex h-full items-center justify-center">
-            {cardSize && <Reveal key={replay} code={REVEAL_CARD} size={cardSize} />}
+            <Reveal key={replay} code={REVEAL_CARD} />
           </div>
         )}
-      </Stage>
+      </StageFrame>
       {controls && (
         <nav className="fixed bottom-5 left-5 z-30 flex gap-4 text-[12px] text-[var(--chalk-faint)]">
           <BenchButton onClick={() => { setView('spread'); setStep((s) => s + 1); }}>Next spread</BenchButton>
@@ -66,6 +107,26 @@ export function Bench({ view: initialView, freeze, count, controls }: BenchProps
         </nav>
       )}
     </div>
+  );
+}
+
+function ShowRun({ from, auto, controls, level }: { from: number; auto: number; controls: boolean; level: number }) {
+  const [at, setAt] = useState(Math.min(Math.max(0, from), SHOW.length - 1));
+  useEffect(() => {
+    if (!auto || at >= SHOW.length - 1) return;
+    const id = setTimeout(() => setAt((i) => i + 1), auto);
+    return () => clearTimeout(id);
+  }, [at, auto]);
+  const state = SHOW[at] ?? SHOW[0]!;
+  return (
+    <>
+      <StageView state={state} meter={<VoiceMeter level={level} />} onLeave={() => {}} onBegin={() => setAt(1)} />
+      {controls && (
+        <nav className="fixed bottom-5 right-5 z-30 flex gap-4 text-[12px] text-[var(--chalk-faint)]">
+          <BenchButton onClick={() => setAt((i) => (i + 1) % SHOW.length)}>{`Next (${state.phase})`}</BenchButton>
+        </nav>
+      )}
+    </>
   );
 }
 
@@ -86,10 +147,6 @@ function spreadFor(step: number, count: number): string[] {
   if (count <= base.length) return base.slice(0, count);
   const extra = DECK.map(cardCode).filter((c) => !base.includes(c));
   return [...base, ...extra.slice(0, count - base.length)];
-}
-
-function revealSize(): number {
-  return Math.round(Math.min(280, window.innerHeight * 0.36, window.innerWidth * 0.56));
 }
 
 /** Speech shaped fake level: phrases and pauses. */
