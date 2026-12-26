@@ -126,6 +126,18 @@ describe('TrickSession', () => {
     expect(facts(text)).toEqual({ status: 'reveal', card: cardName(DECK[10]!) });
   });
 
+  it('an answer meant for a spread that is no longer on screen is not recorded', async () => {
+    await s.begin(SPOKEN);
+    expect(facts(await s.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'spread_on_screen', spread: 2 });
+    const published = stage.events.length;
+    // The model answers spread 1 a second time: it is not counted for spread 2.
+    expect(facts(await s.recordAnswer(false, SPOKEN, 1))).toEqual({ status: 'answer_not_recorded', spreadOnScreen: 2 });
+    await settle();
+    expect(reporter.events.filter((e) => e.type === 'answer')).toHaveLength(1);
+    expect(stage.events).toHaveLength(published);
+    expect(facts(await s.recordAnswer(false, SPOKEN, 2))).toMatchObject({ status: 'spread_on_screen', spread: 3 });
+  });
+
   it('repeatSpread republishes the same spread without moving the engine', async () => {
     await s.begin(SPOKEN);
     await s.recordAnswer(true, SPOKEN);

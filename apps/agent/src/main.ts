@@ -89,7 +89,8 @@ async function visitorMicReady(room: Room, visitor: RemoteParticipant, ms: numbe
   if (onTrack) room.off(RoomEvent.TrackSubscribed, onTrack);
 }
 
-function magicianTools(trick: TrickSession) {
+/** The magician's tools. `heard` logs every answer the model records, with its spread and value. */
+function magicianTools(trick: TrickSession, heard: (fields: object, msg: string) => void) {
   return [
     llm.tool({
       name: 'begin_trick',
@@ -101,12 +102,18 @@ function magicianTools(trick: TrickSession) {
     llm.tool({
       name: 'record_answer',
       description:
-        'Record the visitor\'s answer about the spread now on screen. Call it only on a clear yes or no to the question ' +
-        'whether their card is among these cards. Never call it on an unclear answer, ask again instead.',
+        'Record what the visitor said about the cards on screen right now. Call it only after the visitor, in their own ' +
+        'words, clearly said yes or no to whether their card is among these cards. Never call it on your own words, on a ' +
+        'guess, on silence, on an earlier answer or on anything unclear: ask again instead. Once per spread.',
       parameters: z.object({
+        spread: z.number().int().positive().describe('the number of the spread on screen that the visitor answered about'),
         inSpread: z.boolean().describe('true if the visitor said yes, their card is on screen; false if they said no'),
       }),
-      execute: async ({ inSpread }, { ctx }) => trick.recordAnswer(inSpread, replyPlayed(ctx.speechHandle)),
+      execute: async ({ spread, inSpread }, { ctx }) => {
+        const result = await trick.recordAnswer(inSpread, replyPlayed(ctx.speechHandle), spread);
+        heard({ spread, inSpread, result }, `record_answer spread ${spread} ${inSpread ? 'yes' : 'no'}`);
+        return result;
+      },
     }),
     llm.tool({
       name: 'repeat_spread',
@@ -193,6 +200,11 @@ export default defineAgent({
       leave('visitor left');
     });
 
+    // What the visitor said, as transcribed, so a wrong answer can be traced to what was heard.
+    session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (ev) => {
+      if (ev.isFinal) logger.info({ showId: meta.showId, transcript: ev.transcript }, `visitor said: ${ev.transcript}`);
+    });
+
     // Any word from the visitor resets the silence watch.
     session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
       if (ev.newState === 'speaking') trick.heard();
@@ -200,7 +212,7 @@ export default defineAgent({
 
     const agent = new voice.Agent({
       instructions: PERSONA,
-      tools: magicianTools(trick),
+      tools: magicianTools(trick, (fields, msg) => logger.info({ showId: meta.showId, ...fields }, msg)),
       // The realtime model listens, takes turns and calls the tools. It answers in text, and
       // the magician's voice speaks it.
       llm: new openai.realtime.RealtimeModel({ modalities: ['text'], apiKey: env.OPENAI_API_KEY }),

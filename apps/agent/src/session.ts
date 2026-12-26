@@ -147,14 +147,22 @@ export class TrickSession {
     return this.handle(started.next, reply);
   }
 
-  recordAnswer(inSpread: boolean, reply: Reply): Promise<string> {
-    return this.run(() => this.doRecordAnswer(inSpread, reply));
+  /**
+   * Records the visitor's answer about the spread on screen. `spread` names the spread the
+   * answer is about: an answer for any other spread, such as a second call for one the show has
+   * already moved past, is not recorded.
+   */
+  recordAnswer(inSpread: boolean, reply: Reply, spread?: number): Promise<string> {
+    return this.run(() => this.doRecordAnswer(inSpread, reply, spread));
   }
 
-  private async doRecordAnswer(inSpread: boolean, reply: Reply): Promise<string> {
+  private async doRecordAnswer(inSpread: boolean, reply: Reply, about?: number): Promise<string> {
     if (this.ending) return OVER;
     if (this.state?.status !== 'asking') return this.state ? OVER : NOT_BEGUN;
     const spread = currentSpread(this.state);
+    if (about !== undefined && about !== spread.step) {
+      return fact({ status: 'answer_not_recorded', spreadOnScreen: spread.step });
+    }
     const result = answer(this.state, inSpread);
     this.state = result.state;
     this.report({ type: 'answer', step: spread.step, kind: spread.kind, inSpread });

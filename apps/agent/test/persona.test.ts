@@ -43,6 +43,7 @@ describe('PERSONA', () => {
       'already_running',
       'no_reveal_yet',
       'already_confirmed',
+      'answer_not_recorded',
     ]) {
       expect(PERSONA).toContain(status);
     }
@@ -51,6 +52,12 @@ describe('PERSONA', () => {
   it('forbids repeating a sentence and asks for the question in fresh words every time', () => {
     expect(PERSONA).toContain('Never say the same sentence twice in a show.');
     expect(PERSONA).toContain('ask it in fresh words every time');
+  });
+
+  it('records only what the visitor clearly said about the spread on screen', () => {
+    expect(PERSONA).toContain('Record only what the visitor said.');
+    expect(PERSONA).toContain('Never infer an answer');
+    expect(PERSONA).toContain('pass the number of the spread on screen');
   });
 
   it('names every tool the magician can call', () => {
