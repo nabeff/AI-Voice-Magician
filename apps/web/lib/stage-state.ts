@@ -5,7 +5,8 @@ export type StageState =
   | { phase: 'connecting' }
   | { phase: 'mic-blocked' }
   | { phase: 'greeting' }
-  | { phase: 'spread'; step: number; cards: string[] }
+  /** heard: the answer the magician recorded for this spread, once there is one. */
+  | { phase: 'spread'; step: number; cards: string[]; heard?: boolean }
   | { phase: 'reveal'; card: string }
   | { phase: 'bow' }
   | { phase: 'error'; message: string }
@@ -58,6 +59,8 @@ function onEvent(state: StageState, event: StageEvent): StageState {
       return { phase: 'spread', step: event.step, cards: event.cards };
     case 'reveal':
       return { phase: 'reveal', card: event.card };
+    case 'heard':
+      return state.phase === 'spread' && state.step === event.step ? { ...state, heard: event.inSpread } : state;
     case 'fail':
     case 'bow':
       return { phase: 'bow' };

@@ -20,11 +20,13 @@ import {
   type ReactNode,
 } from 'react';
 import { Deck, type DeckMotion } from './deck';
+import { HeardMarker } from './heard-marker';
 import { Reveal } from './reveal';
 import { Spread } from './spread';
 import { CornerMark, HeroTitle } from './title';
 import { VoiceMeter } from './voice-meter';
 import { isLive, stageReducer, type StageAction, type StageState } from '@/lib/stage-state';
+import { createPacer } from '@/lib/stage-pacer';
 import { UNREACHABLE, startShow } from '@/lib/start-show';
 
 const MIC_NOT_FOUND = 'No microphone was found. Plug one in and try again.';
@@ -129,6 +131,7 @@ function TableTop({ state, onBegin }: { state: StageState; onBegin?: () => void 
       {live && phase !== 'connecting' && (
         <div className="absolute inset-0">
           <Spread step={dealing ? state.step : 0} cards={dealing ? state.cards : NO_CARDS} />
+          <HeardMarker heard={dealing ? state.heard : undefined} />
         </div>
       )}
       {phase === 'reveal' && (
@@ -346,6 +349,10 @@ const decoder = new TextDecoder();
 
 /** Turns what the room says into stage actions: stage events, and the magician coming and going. */
 function StageLink({ state, dispatch }: { state: StageState; dispatch: Dispatch }) {
+  // A heard answer stays on the spread for a beat before the next event moves the table.
+  const [pacer] = useState(() => createPacer((event) => dispatch({ type: 'event', event })));
+  useEffect(() => () => pacer.dispose(), [pacer]);
+
   // Stable on purpose: the hook sets its listener up again whenever this function changes.
   const onMessage = useCallback(
     (message: { payload: Uint8Array }) => {
@@ -356,9 +363,9 @@ function StageLink({ state, dispatch }: { state: StageState; dispatch: Dispatch 
         return;
       }
       const parsed = StageEvent.safeParse(json);
-      if (parsed.success) dispatch({ type: 'event', event: parsed.data });
+      if (parsed.success) pacer.push(parsed.data);
     },
-    [dispatch],
+    [pacer],
   );
   useDataChannel(STAGE_TOPIC, onMessage);
 

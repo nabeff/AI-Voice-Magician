@@ -165,6 +165,9 @@ export class TrickSession {
     }
     const result = answer(this.state, inSpread);
     this.state = result.state;
+    // The visitor sees what was heard, on the spread it was about, before anything else moves.
+    // It changes nothing on the table, so it never counts as a table change.
+    await this.sendStage({ type: 'heard', step: spread.step, inSpread });
     this.report({ type: 'answer', step: spread.step, kind: spread.kind, inSpread });
     return this.handle(result.next, reply);
   }

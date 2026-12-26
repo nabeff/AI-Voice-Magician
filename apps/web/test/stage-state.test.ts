@@ -16,6 +16,21 @@ describe('stageReducer', () => {
       ),
     ).toEqual({ phase: 'spread', step: 3, cards: ['QH'] }));
 
+  it('a heard event marks the answer on the spread it was about, and a new spread clears it', () => {
+    const spread: StageState = { phase: 'spread', step: 3, cards: ['QH'] };
+    const heard = stageReducer(spread, { type: 'event', event: { type: 'heard', step: 3, inSpread: false } });
+    expect(heard).toEqual({ ...spread, heard: false });
+    const next = stageReducer(heard, { type: 'event', event: { type: 'spread', step: 4, kind: 'main', cards: ['AS'] } });
+    expect(next).toEqual({ phase: 'spread', step: 4, cards: ['AS'] });
+  });
+
+  it('a heard event for another spread, or with no spread on the table, changes nothing', () => {
+    const spread: StageState = { phase: 'spread', step: 3, cards: ['QH'] };
+    expect(stageReducer(spread, { type: 'event', event: { type: 'heard', step: 2, inSpread: true } })).toBe(spread);
+    const greeting: StageState = { phase: 'greeting' };
+    expect(stageReducer(greeting, { type: 'event', event: { type: 'heard', step: 1, inSpread: true } })).toBe(greeting);
+  });
+
   it('a blocked microphone gives a retryable state', () => {
     const s = stageReducer({ phase: 'connecting' }, { type: 'mic-blocked' });
     expect(s.phase).toBe('mic-blocked');

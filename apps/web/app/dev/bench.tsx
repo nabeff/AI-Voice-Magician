@@ -3,6 +3,7 @@
 import { DECK, cardCode } from '@magician/trick';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { CardFace } from '@/components/card-face';
+import { HeardMarker } from '@/components/heard-marker';
 import { Reveal } from '@/components/reveal';
 import { Spread } from '@/components/spread';
 import { StageFrame, StageView } from '@/components/stage';
@@ -24,6 +25,7 @@ const REVEAL_CARD = 'QH';
 
 export type View =
   | 'spread'
+  | 'heard'
   | 'reveal'
   | 'deck'
   | 'idle'
@@ -56,6 +58,8 @@ const SHOW: StageState[] = [
 
 interface BenchProps {
   view: View;
+  /** Heard view: the answer on the marker. */
+  answer: boolean;
   /** Pauses every animation this many milliseconds in, for still frames. */
   freeze: number | null;
   count: number;
@@ -65,7 +69,7 @@ interface BenchProps {
   auto: number;
 }
 
-export function Bench({ view: initialView, freeze, count, controls, from, auto }: BenchProps) {
+export function Bench({ view: initialView, answer, freeze, count, controls, from, auto }: BenchProps) {
   const [view, setView] = useState<View>(initialView);
   const [step, setStep] = useState(1);
   const [replay, setReplay] = useState(0);
@@ -89,11 +93,14 @@ export function Bench({ view: initialView, freeze, count, controls, from, auto }
   return (
     <div className={freeze === null ? undefined : 'frozen'} style={frozen}>
       <StageFrame
-        step={view === 'spread' ? step : null}
+        step={view === 'spread' || view === 'heard' ? step : null}
         meter={<VoiceMeter level={freeze === null ? level : 0.55} />}
       >
-        {view === 'spread' ? (
-          <Spread step={step} cards={cards} />
+        {view === 'spread' || view === 'heard' ? (
+          <div className="relative h-full">
+            <Spread step={step} cards={cards} />
+            {view === 'heard' && <HeardMarker heard={answer} />}
+          </div>
         ) : (
           <div className="flex h-full items-center justify-center">
             <Reveal key={replay} code={REVEAL_CARD} />

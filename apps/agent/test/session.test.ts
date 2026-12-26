@@ -126,6 +126,26 @@ describe('TrickSession', () => {
     expect(facts(text)).toEqual({ status: 'reveal', card: cardName(DECK[10]!) });
   });
 
+  it('shows the visitor the answer it heard, on the spread it was about, before the next spread', async () => {
+    await s.begin(SPOKEN);
+    await s.recordAnswer(true, SPOKEN, 1);
+    await s.recordAnswer(false, SPOKEN, 2);
+    expect(stage.events.map((e) => e.type)).toEqual(['spread', 'heard', 'spread', 'heard', 'spread']);
+    expect(stage.events[1]).toEqual({ type: 'heard', step: 1, inSpread: true });
+    expect(stage.events[3]).toEqual({ type: 'heard', step: 2, inSpread: false });
+  });
+
+  it('the last answer is shown before the card flips, and the card still flips after its line', async () => {
+    const card = cardCode(DECK[5]!);
+    const naming = speech();
+    await s.recordAnswer(await upToReveal(card), naming.promise);
+    await settle();
+    expect(stage.events.at(-1)).toMatchObject({ type: 'heard', step: 7 });
+    naming.end();
+    await settle();
+    expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
+  });
+
   it('an answer meant for a spread that is no longer on screen is not recorded', async () => {
     await s.begin(SPOKEN);
     expect(facts(await s.recordAnswer(true, SPOKEN, 1))).toMatchObject({ status: 'spread_on_screen', spread: 2 });
@@ -309,7 +329,7 @@ describe('TrickSession', () => {
     expect(facts(text)).toEqual({ status: 'reveal', card: cardName(DECK[5]!) });
     expect(reporter.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
     await settle();
-    expect(stage.events.at(-1)?.type).toBe('spread');
+    expect(stage.events.at(-1)?.type).toBe('heard');
     naming.end();
     await settle();
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
@@ -319,7 +339,7 @@ describe('TrickSession', () => {
     const card = cardCode(DECK[5]!);
     await s.recordAnswer(await upToReveal(card), new Promise(() => {}));
     await vi.advanceTimersByTimeAsync(SPEECH_MAX_MS - 1);
-    expect(stage.events.at(-1)?.type).toBe('spread');
+    expect(stage.events.at(-1)?.type).toBe('heard');
     await vi.advanceTimersByTimeAsync(1);
     expect(stage.events.at(-1)).toEqual({ type: 'reveal', card, corrected: false });
   });

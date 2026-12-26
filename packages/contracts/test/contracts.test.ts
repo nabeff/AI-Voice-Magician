@@ -23,6 +23,7 @@ describe('StageEvent', () => {
       { type: 'reveal', card: 'AS', corrected: false },
       { type: 'fail' },
       { type: 'bow' },
+      { type: 'heard', step: 3, inSpread: true },
     ];
     for (const e of ok) expect(StageEvent.parse(e)).toEqual(e);
   });
@@ -34,6 +35,8 @@ describe('StageEvent', () => {
     expect(StageEvent.safeParse({ type: 'spread', step: 1, kind: 'x', cards: [] }).success).toBe(false);
     expect(StageEvent.safeParse({ type: 'spread', step: 0, kind: 'main', cards: [] }).success).toBe(false);
     expect(StageEvent.safeParse({ type: 'reveal', card: '', corrected: false }).success).toBe(false);
+    expect(StageEvent.safeParse({ type: 'heard', step: 3 }).success).toBe(false);
+    expect(StageEvent.safeParse({ type: 'heard', step: 0, inSpread: false }).success).toBe(false);
   });
 });
 

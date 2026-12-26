@@ -761,6 +761,78 @@ body {
   }
 }
 
+/* The answer the magician heard, set down on the spread like a dealer's marker. */
+
+.heard-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+
+.heard-layer[data-away] {
+  opacity: 0;
+}
+
+.heard-marker {
+  --disc: var(--ink-black);
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  background: var(--disc);
+  box-shadow:
+    inset 0 0 0 10px var(--disc),
+    inset 0 0 0 11px rgb(243 236 220 / 0.5),
+    0 0.5px 0 rgb(0 0 0 / 0.35),
+    0 2px 4px rgb(0 0 0 / 0.45),
+    0 16px 30px -8px rgb(0 0 0 / 0.65);
+  transform: rotate(-6deg);
+  animation: heard-set 320ms var(--ease-deal) both;
+  animation-delay: calc(0ms - var(--freeze, 0ms));
+}
+
+.heard-marker {
+  position: relative;
+}
+
+.heard-marker::before {
+  /* The edge spots of a table chip: eight short ivory insets around the rim. */
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-conic-gradient(from 11deg, rgb(243 236 220 / 0.9) 0deg 12deg, transparent 12deg 45deg);
+  mask: radial-gradient(circle closest-side, transparent calc(100% - 6px), #000 calc(100% - 5.5px));
+}
+
+.heard-marker[data-answer='no'] {
+  --disc: var(--ink-back);
+}
+
+.heard-word {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--card-stock);
+}
+
+@keyframes heard-set {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) rotate(-14deg) scale(1.1);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(-6deg);
+  }
+}
+
 /* A frozen bench frame: the bench sets a negative delay and pauses every animation. */
 
 .frozen,
@@ -785,7 +857,8 @@ body {
   .hero-rule,
   .suit-row-pip,
   .words,
-  .words-swap {
+  .words-swap,
+  .heard-marker {
     animation: none !important;
   }
   .hero-title,
