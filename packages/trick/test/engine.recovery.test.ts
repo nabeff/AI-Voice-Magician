@@ -48,4 +48,14 @@ describe('engine, recovery', () => {
     const { state } = startShow(4);
     expect(() => currentSpread({ ...state, answers: Array(11).fill(false) })).toThrow();
   });
+  test('two slips in the first seven pass parity unnoticed: a wrong card, not marked corrected', () => {
+    const deckIdx = startShow(77).state.order[0] as number; // the card whose secret value is 0
+    const { next, steps } = play(deckIdx, 77, [1, 2]);
+    expect(steps).toBe(7);
+    expect(next.type).toBe('reveal');
+    if (next.type === 'reveal') {
+      expect(next.corrected).toBe(false);
+      expect(next.card).not.toEqual(DECK[deckIdx]);
+    }
+  });
 });

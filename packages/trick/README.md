@@ -11,7 +11,9 @@ Every card gets a secret position v from 0 to 51, different in each show. The vi
 - Spreads 8 to 10 (locate): only used when the parity spread disagrees. Each one combines a group of the seven earlier answers.
 - Spread 11 (check): confirms the three locate answers agree with each other.
 
-If all seven first answers agree, the card is shown after 7 spreads. If they disagree, the engine runs spreads 8 to 11, finds the one wrong answer, fixes it and shows the card marked as corrected. With two or more wrong answers it gives up and never names a guess.
+If all seven first answers agree, the card is shown after 7 spreads. If they disagree, the engine runs spreads 8 to 11, finds the one wrong answer, fixes it and shows the card marked as corrected.
+
+One wrong answer among the first seven is always found and fixed. A wrong answer during spreads 8 to 11 is always caught, and the engine gives up instead of guessing. Two wrong answers among the first seven can go unnoticed, which is the limit of any single-error code.
 
 ## Seven positions, three bit codes
 
