@@ -1,7 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { BadGatewayException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { CreateShowResponse } from '@magician/contracts';
+import type { AgentEvent, CreateShowResponse, Stats } from '@magician/contracts';
 import { LiveKitGateway } from '../livekit/livekit.gateway.js';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service.js';
 
 @Injectable()
@@ -56,5 +57,44 @@ export class ShowsService {
     });
     if (!show) throw new NotFoundException(`Show ${id} not found`);
     return show;
+  }
+
+  async recordEvent(id: string, event: AgentEvent): Promise<void> {
+    const exists = await this.prisma.show.findUnique({ where: { id }, select: { id: true } });
+    if (!exists) throw new NotFoundException(`Show ${id} not found`);
+    const { type, ...payload } = event;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.showEvent.create({ data: { showId: id, type, payload: payload as Prisma.InputJsonObject } });
+      const now = new Date();
+      switch (event.type) {
+        case 'reveal':
+          await tx.show.update({
+            where: { id },
+            data: { status: 'REVEALED', revealedCard: event.card, corrected: event.corrected, endedAt: now },
+          });
+          break;
+        case 'fail':
+          await tx.show.update({ where: { id }, data: { status: 'FAILED', endedAt: now } });
+          break;
+        case 'confirm':
+          await tx.show.update({ where: { id }, data: { confirmed: event.correct } });
+          break;
+        case 'abandon':
+          await tx.show.updateMany({ where: { id, status: 'STARTED' }, data: { status: 'ABANDONED', endedAt: now } });
+          break;
+        case 'answer':
+          break;
+      }
+    });
+  }
+
+  async stats(): Promise<Stats> {
+    const [performed, revealed, confirmed] = await this.prisma.$transaction([
+      this.prisma.show.count({ where: { status: { not: 'STARTED' } } }),
+      this.prisma.show.count({ where: { status: 'REVEALED' } }),
+      this.prisma.show.count({ where: { confirmed: true } }),
+    ]);
+    const successRate = revealed === 0 ? 0 : Math.round((confirmed / revealed) * 100) / 100;
+    return { performed, revealed, confirmed, successRate };
   }
 }
