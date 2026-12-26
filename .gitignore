@@ -6,7 +6,6 @@ dist
 .next
 .turbo
 coverage
-.superpowers/
 # Real Kubernetes secrets stay local. Only deploy/k8s/base/secret.example.yaml is committed.
 deploy/k8s/**/secret.yaml
 deploy/k8s/**/*.secret.yaml

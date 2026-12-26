@@ -8,7 +8,6 @@
 **/.env.*
 .git
 .github
-.superpowers
 docker-compose.yml
 **/Dockerfile
 deploy
