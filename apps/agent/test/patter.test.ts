@@ -34,7 +34,7 @@ describe('Patter', () => {
   it('never names the method or the mechanics, and has no dashes', () => {
     for (const line of [...PATTER.yes, ...PATTER.no, ...PATTER.present]) {
       expect(line).not.toMatch(BANNED);
-      expect(line).not.toMatch(/[—–]/);
+      expect(line).not.toMatch(/[\u2014\u2013]/);
     }
   });
 });
